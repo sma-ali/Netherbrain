@@ -196,6 +196,28 @@ def test_ollama_asks_for_a_context_window_and_converts_tool_calls():
     assert sent[0]["messages"][1] == {"role": "tool", "content": "contenu du fichier"}
 
 
+def test_ollama_uses_the_context_override_of_a_model():
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, text=json.dumps({"message": {"content": "{}"}, "done": True}))
+
+    provider = OllamaProvider(
+        "http://ollama.test:11434/v1",
+        context_length=16384,
+        context_overrides={"gros": 8192},
+        transport=httpx.MockTransport(handler),
+    )
+    message = [ChatMessage(role="user", content="salut")]
+
+    collect(provider.stream_chat("gros:latest", message))
+    collect(provider.stream_chat("petit:latest", message))
+    asyncio.run(provider.complete_json("gros", message, {"type": "object"}))
+
+    assert [request["options"]["num_ctx"] for request in sent] == [8192, 16384, 8192]
+
+
 def test_an_unreachable_ollama_is_reported():
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused")

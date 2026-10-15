@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     # Fenêtre de contexte demandée à Ollama (0 : sa valeur par défaut, 4096 tokens, trop
     # courte pour l'agent). Plus elle est grande, plus le modèle occupe de VRAM.
     ollama_context_length: int = 16384
+    # Exceptions par modèle, en JSON : {"gemma4-31b-heretic-xxs": 8192}. Pour un gros modèle
+    # qui tient tout juste en VRAM : quelques % de poids renvoyés au CPU divisent sa vitesse
+    # par trois, un contexte plus court le garde entier sur le GPU.
+    ollama_context_overrides: dict[str, int] = {}
 
     # Fournisseurs distants : activés seulement si leur clé d'API est renseignée.
     # SecretStr garde les clés hors des logs, des tracebacks et de repr().
