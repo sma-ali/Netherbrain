@@ -35,6 +35,7 @@ class OllamaProvider(OpenAICompatibleProvider):
         name: str = "ollama",
         *,
         context_length: int = 0,
+        context_overrides: dict[str, int] | None = None,
         chat_timeout: float = 600.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -42,9 +43,21 @@ class OllamaProvider(OpenAICompatibleProvider):
         # http://localhost:11434/v1 → http://localhost:11434
         self._native_url = base_url.rstrip("/").removesuffix("/v1")
         self._context_length = context_length
+        self._context_overrides = context_overrides or {}
         self._chat_timeout = chat_timeout
         # Les tests remplacent le réseau par des réponses préparées à l'avance.
         self._transport = transport
+
+    def _num_ctx(self, model: str) -> int:
+        """Le contexte demandé pour ce modèle : son exception, sinon le réglage commun.
+
+        Ollama nomme « gemma:latest » le modèle qu'on a créé sous le nom « gemma » : l'exception
+        vaut pour les deux écritures.
+        """
+        for name in (model, model.removesuffix(":latest")):
+            if name in self._context_overrides:
+                return self._context_overrides[name]
+        return self._context_length
 
     async def describe_models(self) -> list[ModelCard]:
         try:
@@ -80,9 +93,9 @@ class OllamaProvider(OpenAICompatibleProvider):
         }
         if tools:
             payload["tools"] = tools
-        if self._context_length:
+        if num_ctx := self._num_ctx(model):
             # La fenêtre de contexte demandée au moteur : tout ce qui dépasse serait oublié.
-            payload["options"] = {"num_ctx": self._context_length}
+            payload["options"] = {"num_ctx": num_ctx}
 
         try:
             async with (
@@ -158,8 +171,8 @@ class OllamaProvider(OpenAICompatibleProvider):
         """
         # Le même contexte que pour discuter : un autre ferait recharger le modèle en VRAM.
         options: dict[str, Any] = {"temperature": 0}
-        if self._context_length:
-            options["num_ctx"] = self._context_length
+        if num_ctx := self._num_ctx(model):
+            options["num_ctx"] = num_ctx
         payload: dict[str, Any] = {
             "model": model,
             "messages": [native_message(message) for message in messages],
