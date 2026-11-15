@@ -21,8 +21,9 @@ modifie vos projets uniquement avec votre accord.**
   et un conseiller qui recommande le bon modèle pour votre besoin.
 - **Une qualité qui se mesure** : vos 👍/👎, un juge qui note les réponses à l'aveugle, un banc
   d'essai qui rejoue vos questions, et un garde-fou qui signale un modèle mal choisi.
-- **Le confort du chat** : dictée au micro transcrite sur la machine, défilement libre pendant
-  une longue réponse.
+- **L'ergonomie de Claude Code** : réponse en chronologie (texte et outils intercalés), jauge
+  de contexte et compactage, retour arrière des fichiers modifiés par l'agent, réponse à refaire
+  avec un autre modèle, dictée au micro transcrite sur la machine.
 
 ## Architecture
 
@@ -53,8 +54,8 @@ Puis ouvrir <http://localhost:3000>.
 ## Tests
 
 ```bash
-cd backend && uv run pytest     # 334 tests, sans GPU ni réseau
-cd frontend && npm test         # 57 tests
+cd backend && uv run pytest     # 352 tests, sans GPU ni réseau
+cd frontend && npm test         # 66 tests
 ```
 
 La CI relance lint, tests (sur un vrai PostgreSQL), build et images Docker à chaque push.
