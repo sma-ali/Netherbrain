@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     # Le modèle qui lit la demande, « fournisseur/modèle » ; vide : un modèle local choisi seul.
     advisor_model: str | None = None
     advisor_timeout: float = 60
+    # Le temps laissé au juge pour lire et noter les réponses (un modèle local peut réfléchir).
+    judge_timeout: float = 600
     # La VRAM de la carte graphique, pour savoir quels modèles locaux y tiennent.
     gpu_vram_gb: float = 16
 

@@ -267,6 +267,19 @@ export interface ComparisonResultData {
   reasoning: string | null
   metrics: ChatMetrics | null
   error: string | null
+  // La note du juge (de 1 à 10) et ce qu'il en dit.
+  judge_score?: number | null
+  judge_notes?: { strengths: string; weaknesses: string } | null
+}
+
+export interface Judgement {
+  provider: string
+  model: string
+  best_position: number | null
+  summary: string
+  // Le juge était l'un des modèles comparés : il a pu se favoriser.
+  self_judged: boolean
+  judged_at: string
 }
 
 export interface ComparisonSummary {
@@ -279,8 +292,20 @@ export interface ComparisonSummary {
 export interface ComparisonDetail {
   id: string
   prompt: string
+  task?: string | null
+  judgement?: Judgement | null
   created_at: string
   results: ComparisonResultData[]
+}
+
+/** Fait noter les réponses d'une comparaison terminée par un modèle juge. */
+export async function judgeComparison(id: string, judge: ModelInfo): Promise<ComparisonDetail> {
+  const response = await request(`/api/comparisons/${id}/judge`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider: judge.provider, model: judge.id }),
+  })
+  return response.json()
 }
 
 // --- Fichiers joints ---

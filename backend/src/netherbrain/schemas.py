@@ -464,6 +464,27 @@ class ComparisonResultOut(BaseModel):
     reasoning: str | None = None
     metrics: dict[str, Any] | None = None
     error: str | None = None
+    # La note du juge, de 1 à 10, et ce qu'il en dit ({strengths, weaknesses}).
+    judge_score: float | None = None
+    judge_notes: dict[str, str] | None = None
+
+
+class Judgement(BaseModel):
+    """Le verdict du juge sur une comparaison."""
+
+    provider: str
+    model: str
+    # La position de la meilleure réponse, et le résumé du juge.
+    best_position: int | None = None
+    summary: str = ""
+    # Le juge était l'un des modèles comparés : il a pu se favoriser.
+    self_judged: bool = False
+    judged_at: datetime
+
+
+class JudgeRequest(BaseModel):
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
 
 
 class ComparisonSummary(BaseModel):
@@ -478,6 +499,8 @@ class ComparisonDetail(BaseModel):
 
     id: uuid.UUID
     prompt: str
+    task: str | None = None
+    judgement: Judgement | None = None
     created_at: datetime
     results: list[ComparisonResultOut]
 

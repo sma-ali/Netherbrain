@@ -9,6 +9,7 @@ from sqlalchemy import Select, and_, delete, func, or_, select, union_all, updat
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, undefer
 
+from netherbrain.advisor.needs import needs_from_keywords
 from netherbrain.advisor.sources import BenchmarkEntry
 from netherbrain.db.models import (
     Comparison,
@@ -152,6 +153,7 @@ class ComparisonRepository:
         """Crée la comparaison et, pour chaque (fournisseur, modèle), une réponse en attente."""
         comparison = Comparison(
             prompt=prompt,
+            task=needs_from_keywords(prompt).tasks[0],
             results=[
                 ComparisonResult(position=position, provider=provider, model=model)
                 for position, (provider, model) in enumerate(contenders)
@@ -494,4 +496,27 @@ async def answer_rows(session: AsyncSession) -> list[AnswerRow]:
             tokens_per_second=tps,
         )
         for provider, model, task, rating, reason, error, calls, errors, denied, tps in rows
-    ]
+    ] + await _judged_rows(session)
+
+
+async def _judged_rows(session: AsyncSession) -> list[AnswerRow]:
+    """Les réponses notées par le juge dans les comparaisons, sauf la sienne (il se favorise)."""
+    rows = await session.execute(
+        select(
+            ComparisonResult.provider,
+            ComparisonResult.model,
+            ComparisonResult.judge_score,
+            Comparison.task,
+            Comparison.judgement,
+        )
+        .join(Comparison, Comparison.id == ComparisonResult.comparison_id)
+        .where(ComparisonResult.judge_score.is_not(None))
+    )
+    judged = []
+    for provider, model, score, task, judgement in rows:
+        judge = judgement or {}
+        if (judge.get("provider"), judge.get("model")) == (provider, model):
+            continue
+        # Une note de 1 à 10 ramenée entre 0 et 1.
+        judged.append(AnswerRow(provider, model, task, judge=(score - 1) / 9))
+    return judged

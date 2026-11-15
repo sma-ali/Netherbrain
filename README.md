@@ -35,6 +35,7 @@ Développement en cours. Jalon actuel : **un agent de code sûr et lisible**.
 - [x] Fournisseur llama.cpp : les modèles locaux qu'Ollama ne sait pas lire (GGUF ternaires…)
 - [x] Avis 👍/👎 sur chaque réponse et fiabilité de l'agent, notés par modèle et par type de tâche (`/quality`)
 - [x] Garde-fou : pendant la saisie, le chat prévient quand un autre modèle ferait nettement mieux
+- [x] Juge : un modèle note les réponses d'une comparaison, anonymes et mélangées
 
 ## Architecture
 
@@ -394,6 +395,20 @@ conversation suivante.
   faudrait décharger de la VRAM le modèle déjà chargé pour en charger un autre.
 - Un modèle local choisi ne se voit jamais proposer un modèle dans le cloud.
 
+### Juge
+
+Une comparaison terminée peut être **jugée** : un modèle choisi note chaque réponse de 1 à 10,
+avec une phrase de points forts et une de points faibles, désigne la meilleure et résume. Les
+critères sont fixes, dans cet ordre : exactitude (rien d'inventé, du code qui marche), respect
+de la demande, complétude, clarté. Une réponse fausse ne dépasse pas 4, même bien écrite.
+
+Contre les biais connus des juges : les réponses sont **anonymes** (A, B, C…) et leur ordre est
+**mélangé** (toujours le même pour une comparaison, pour que rejuger reste comparable). Par
+défaut, le juge proposé est un modèle qui n'a pas concouru ; s'il a concouru, sa propre note
+n'entre pas dans la page `/quality`. Les autres notes y comptent comme des avis, ramenées
+entre 0 et 1, dans le type de tâche de la question. Un juge local peut prendre une minute
+(`NETHERBRAIN_JUDGE_TIMEOUT`, 600 s par défaut).
+
 ## Catalogue des modèles et conseiller
 
 La page `/models` s'ouvre sur un **conseiller** : on décrit en une phrase ce qu'on veut faire
@@ -457,6 +472,7 @@ ou en sélectionner plusieurs pour les comparer.
 | PUT     | `/api/conversations/{id}/messages/{message_id}/rating` | Votre avis sur une réponse (`{rating: 1 \| -1 \| null, reason}`) |
 | GET     | `/api/quality/models` | Avis, notes par tâche et fiabilité de l'agent, par modèle |
 | GET     | `/api/catalog` | Fiches des modèles (taille, contexte, capacités) et mesures réelles |
+| POST    | `/api/comparisons/{id}/judge` | Fait noter les réponses par un modèle juge (`{provider, model}`) |
 | POST    | `/api/advisor/recommend` | Recommande des modèles pour une demande (`{query}`), avec leurs raisons |
 | POST    | `/api/advisor/check` | Garde-fou : le modèle choisi convient-il à ce message (`{provider, model, content, agent, images}`) |
 | GET     | `/api/advisor/benchmarks` | État des benchmarks en ligne : configurés, nombre de modèles, date |

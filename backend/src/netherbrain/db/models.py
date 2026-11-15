@@ -131,6 +131,12 @@ class Comparison(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid7)
     prompt: Mapped[str] = mapped_column(Text)
+    # Le type de tâche de la question, deviné par mots-clés : il range les notes du juge.
+    task: Mapped[str | None] = mapped_column(String(32))
+    # Le verdict du juge : son modèle, la meilleure réponse et son résumé (None : pas jugée).
+    judgement: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
@@ -164,6 +170,11 @@ class ComparisonResult(Base):
         JSON().with_variant(JSONB(), "postgresql")
     )
     error: Mapped[str | None] = mapped_column(Text)
+    # La note du juge (de 1 à 10), et ce qu'il en dit.
+    judge_score: Mapped[float | None]
+    judge_notes: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     comparison: Mapped[Comparison] = relationship(back_populates="results", lazy="raise")

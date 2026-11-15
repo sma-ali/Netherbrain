@@ -1,6 +1,6 @@
 "use client"
 
-import { Swords, Trophy, X } from "lucide-react"
+import { Gavel, LoaderCircle, Swords, TriangleAlert, Trophy, X } from "lucide-react"
 import { useSearchParams } from "next/navigation"
 import { useState } from "react"
 
@@ -11,10 +11,19 @@ import { Message } from "@/components/message"
 import { ModelPicker } from "@/components/model-picker"
 import { Sidebar } from "@/components/sidebar"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { useComparison, type Contender, type ContenderState } from "@/hooks/use-comparison"
 import { useModels } from "@/hooks/use-models"
 import { useSavedList } from "@/hooks/use-saved-list"
-import { deleteComparison, listComparisons, modelKey, type ModelInfo } from "@/lib/api"
+import {
+  deleteComparison,
+  listComparisons,
+  modelKey,
+  type ComparisonDetail,
+  type ComparisonResultData,
+  type ModelInfo,
+  type ProviderStatus,
+} from "@/lib/api"
 import { findBest } from "@/lib/compare"
 import { formatSeconds } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -24,11 +33,22 @@ const MAX_MODELS = 4
 export function Compare() {
   const models = useModels()
   const comparisons = useSavedList(listComparisons, deleteComparison)
-  const { comparisonId, prompt, contenders, running, error, run, stop, open, reset } =
-    useComparison({
-      persist: comparisons.status !== "error",
-      onSaved: comparisons.refresh,
-    })
+  const {
+    comparisonId,
+    prompt,
+    contenders,
+    running,
+    error,
+    run,
+    stop,
+    open,
+    reset,
+    judged,
+    judge,
+  } = useComparison({
+    persist: comparisons.status !== "error",
+    onSaved: comparisons.refresh,
+  })
 
   const searchParams = useSearchParams()
   // Les modèles peuvent venir de l'URL (sélection faite dans le catalogue). Sinon null :
@@ -139,15 +159,28 @@ export function Compare() {
                 {prompt}
               </p>
               <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(18rem,1fr))]">
-                {contenders.map((contender) => (
+                {contenders.map((contender, position) => (
                   <ContenderColumn
                     key={contender.key}
                     contender={contender}
                     local={localProviders.has(contender.model.provider)}
+                    grade={judged?.results.find((r) => r.position === position)}
+                    best={judged?.judgement?.best_position === position}
                   />
                 ))}
               </div>
               {!running && <Summary contenders={contenders} localProviders={localProviders} />}
+              {!running && comparisonId && (
+                <JudgePanel
+                  key={comparisonId}
+                  models={models.models}
+                  providers={models.providers}
+                  contenders={contenders.map((c) => c.model)}
+                  judged={judged}
+                  answered={contenders.filter((c) => c.state === "done").length}
+                  onJudge={judge}
+                />
+              )}
             </div>
           )}
         </main>
@@ -178,7 +211,15 @@ const STATE_LABELS: Record<ContenderState, string> = {
   stopped: "Stopped",
 }
 
-function ContenderColumn({ contender, local }: { contender: Contender; local: boolean }) {
+interface ContenderColumnProps {
+  contender: Contender
+  local: boolean
+  /** La note du juge pour cette réponse, s'il est passé. */
+  grade?: ComparisonResultData
+  best?: boolean
+}
+
+function ContenderColumn({ contender, local, grade, best = false }: ContenderColumnProps) {
   const { model, state } = contender
   // Un modèle local en file d'attente attend que le GPU se libère.
   const label = state === "queued" && local ? "Waiting for GPU" : STATE_LABELS[state]
@@ -199,6 +240,26 @@ function ContenderColumn({ contender, local }: { contender: Contender; local: bo
           {label}
         </Badge>
       </header>
+      {grade?.judge_score != null && (
+        <div
+          className={cn(
+            "flex flex-col gap-1 rounded-lg border px-3 py-2 text-xs",
+            best && "border-primary/60 bg-primary/5",
+          )}
+        >
+          <p className="flex items-center gap-1.5 font-medium">
+            <Gavel className="size-3.5" />
+            Judge: {grade.judge_score}/10
+            {best && <Trophy className="size-3.5 text-primary" aria-label="best answer" />}
+          </p>
+          {grade.judge_notes?.strengths && (
+            <p className="text-muted-foreground">+ {grade.judge_notes.strengths}</p>
+          )}
+          {grade.judge_notes?.weaknesses && (
+            <p className="text-muted-foreground">− {grade.judge_notes.weaknesses}</p>
+          )}
+        </div>
+      )}
       {state !== "queued" && (
         <Message message={contender.message} streaming={state === "running"} showModel={false} />
       )}
@@ -280,5 +341,96 @@ function MetricCell({ value, format, best }: MetricCellProps) {
       {value == null ? "–" : format(value)}
       {best && <Trophy className="ml-1.5 inline size-3.5" aria-label="best" />}
     </td>
+  )
+}
+
+interface JudgePanelProps {
+  models: ModelInfo[]
+  providers: ProviderStatus[]
+  contenders: ModelInfo[]
+  judged: ComparisonDetail | null
+  answered: number
+  onJudge: (model: ModelInfo) => Promise<void>
+}
+
+/** Faire noter les réponses par un modèle juge : ses notes comptent sur la page Quality. */
+function JudgePanel({ models, providers, contenders, judged, answered, onJudge }: JudgePanelProps) {
+  const compared = new Set(contenders.map(modelKey))
+  // Par défaut, un modèle qui n'a pas concouru : un juge favorise souvent sa propre réponse.
+  const [pickedKey, setPickedKey] = useState<string | null>(null)
+  const fallback = models.find((m) => !compared.has(modelKey(m))) ?? models[0]
+  const judgeModel = models.find((m) => modelKey(m) === pickedKey) ?? fallback
+  const [status, setStatus] = useState<"idle" | "judging">("idle")
+  const [error, setError] = useState<string | null>(null)
+  const verdict = judged?.judgement
+
+  if (answered < 2) return null
+
+  const start = async () => {
+    if (!judgeModel) return
+    setStatus("judging")
+    setError(null)
+    try {
+      await onJudge(judgeModel)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setStatus("idle")
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="flex items-center gap-1.5 text-sm font-semibold">
+        <Gavel className="size-4" />
+        Judge
+      </h2>
+      {verdict && (
+        <div className="flex flex-col gap-1 rounded-xl border p-3 text-sm">
+          <p>{verdict.summary || "No summary."}</p>
+          <p className="text-xs text-muted-foreground">
+            Judged by <span className="font-mono">{verdict.model}</span>. The answers were anonymous
+            and shuffled.
+          </p>
+          {verdict.self_judged && (
+            <p className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+              <TriangleAlert className="size-3.5" />
+              The judge was one of the contenders: its own grade is left out of the Quality page.
+            </p>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <ModelPicker
+          models={models}
+          providers={providers}
+          value={judgeModel ? modelKey(judgeModel) : null}
+          onChange={setPickedKey}
+          loading={false}
+          disabled={status === "judging"}
+          placeholder="Pick a judge…"
+        />
+        <Button
+          type="button"
+          size="sm"
+          onClick={start}
+          disabled={!judgeModel || status === "judging"}
+        >
+          {status === "judging" ? <LoaderCircle className="animate-spin" /> : <Gavel />}
+          {status === "judging" ? "Judging…" : verdict ? "Judge again" : "Judge the answers"}
+        </Button>
+        {judgeModel && compared.has(modelKey(judgeModel)) && (
+          <span className="text-xs text-amber-600 dark:text-amber-400">
+            This model is a contender: it may favour its own answer.
+          </span>
+        )}
+      </div>
+      {status === "judging" && (
+        <p className="text-xs text-muted-foreground">
+          A local judge may first load into VRAM, then think: this can take a minute or more.
+        </p>
+      )}
+      {error && <p className="text-sm text-destructive">{error}</p>}
+    </section>
   )
 }
