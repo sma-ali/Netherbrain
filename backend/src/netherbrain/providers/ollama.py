@@ -19,6 +19,9 @@ from netherbrain.schemas import (
     UsageEvent,
 )
 
+# Les capacités lues dans la fiche détaillée des modèles, par (adresse d'Ollama, empreinte).
+_SHOWN_CAPABILITIES: dict[tuple[str, str | None], list[str]] = {}
+
 
 class OllamaProvider(OpenAICompatibleProvider):
     """Ollama, à travers son API native plutôt que sa façade compatible OpenAI.
@@ -71,8 +74,39 @@ class OllamaProvider(OpenAICompatibleProvider):
             ) from exc
         except httpx.HTTPError as exc:
             raise ProviderError(f"{self.name}: {str(exc) or type(exc).__name__}") from exc
-        cards = [card_from_ollama(self.name, raw) for raw in response.json().get("models", [])]
+        models = response.json().get("models", [])
+        await self._complete_capabilities(models)
+        cards = [card_from_ollama(self.name, raw) for raw in models]
         return sorted(cards, key=lambda card: card.id)
+
+    async def _complete_capabilities(self, models: list[dict[str, Any]]) -> None:
+        """Les capacités de la fiche détaillée (POST /api/show), plus complètes que la liste.
+
+        Pour un modèle importé (un GGUF « heretic », par exemple), GET /api/tags n'annonce
+        parfois que « completion » et « vision », alors que /api/show sait qu'il utilise des
+        outils et réfléchit : sans elle, le mode agent lui serait refusé à tort. La fiche ne
+        change qu'avec le modèle : elle est gardée en mémoire par empreinte (digest).
+        """
+        missing = [
+            raw
+            for raw in models
+            if (self._native_url, raw.get("digest")) not in _SHOWN_CAPABILITIES
+        ]
+        if missing:
+            async with httpx.AsyncClient(timeout=5, transport=self._transport) as client:
+                shown = await asyncio.gather(
+                    *(
+                        self._show(client, raw.get("name") or raw.get("model") or "")
+                        for raw in missing
+                    )
+                )
+            for raw, show in zip(missing, shown, strict=True):
+                capabilities = show.get("capabilities")
+                if raw.get("digest") and isinstance(capabilities, list):
+                    _SHOWN_CAPABILITIES[(self._native_url, raw["digest"])] = capabilities
+        for raw in models:
+            extra = _SHOWN_CAPABILITIES.get((self._native_url, raw.get("digest")), [])
+            raw["capabilities"] = list(dict.fromkeys([*(raw.get("capabilities") or []), *extra]))
 
     async def list_models(self) -> list[str]:
         # Les modèles d'embeddings ne savent pas discuter : on ne les propose pas au chat.
@@ -148,13 +182,18 @@ class OllamaProvider(OpenAICompatibleProvider):
         return experts
 
     async def _model_info(self, client: httpx.AsyncClient, model: str) -> dict[str, Any]:
+        info = (await self._show(client, model)).get("model_info")
+        return info if isinstance(info, dict) else {}
+
+    async def _show(self, client: httpx.AsyncClient, model: str) -> dict[str, Any]:
+        """La fiche détaillée d'un modèle ; vide si elle est illisible."""
         try:
             response = await client.post(f"{self._native_url}/api/show", json={"model": model})
             response.raise_for_status()
-            info = response.json().get("model_info")
-        except httpx.HTTPError, ValueError, AttributeError:
+            body = response.json()
+        except httpx.HTTPError, ValueError:
             return {}
-        return info if isinstance(info, dict) else {}
+        return body if isinstance(body, dict) else {}
 
     async def complete_json(
         self,

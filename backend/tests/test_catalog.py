@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -108,7 +109,32 @@ def test_ollama_offers_only_chat_models_to_the_chat():
     provider = OllamaProvider("http://ollama.test:11434/v1", transport=httpx.MockTransport(handler))
 
     assert asyncio.run(provider.list_models()) == ["qwen3:8b"]
-    assert requested == ["/api/tags"]
+    # L'API native seule : la liste, puis les fiches détaillées (capacités complètes).
+    assert requested[0] == "/api/tags"
+    assert set(requested[1:]) <= {"/api/show"}
+
+
+def test_capabilities_come_from_the_detailed_card_too():
+    # Un GGUF importé : la liste ne dit pas qu'il sait utiliser des outils, sa fiche si.
+    imported = {"name": "qwen-heretic:latest", "digest": "d1g3st-heretic", "size": 1, "details": {}}
+    imported["capabilities"] = ["completion", "vision"]
+    shows = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            shows.append(json.loads(request.content)["model"])
+            return httpx.Response(200, json={"capabilities": ["completion", "tools", "thinking"]})
+        return httpx.Response(200, json={"models": [dict(imported)]})
+
+    provider = OllamaProvider(
+        "http://heretic.test:11434/v1", transport=httpx.MockTransport(handler)
+    )
+
+    [card] = asyncio.run(provider.describe_models())
+    assert set(card.capabilities) == {"vision", "tools", "reasoning"}
+    # La fiche ne change qu'avec le modèle : elle n'est pas redemandée.
+    asyncio.run(provider.describe_models())
+    assert shows == ["qwen-heretic:latest"]
 
 
 # --- Route /api/catalog ---
