@@ -20,6 +20,7 @@ from netherbrain.db.models import (
     Conversation,
     Document,
     DocumentChunk,
+    FileCheckpoint,
     Message,
     ModelBenchmark,
     Project,
@@ -91,6 +92,43 @@ class ConversationRepository:
         )
         await self._session.flush()
         return message
+
+    async def pending_changes(self, conversation_id: uuid.UUID) -> dict[uuid.UUID, int]:
+        """Le nombre d'écritures de l'agent pas encore annulées, par réponse."""
+        rows = await self._session.execute(
+            select(FileCheckpoint.message_id, func.count())
+            .where(
+                FileCheckpoint.conversation_id == conversation_id,
+                FileCheckpoint.reverted.is_(False),
+            )
+            .group_by(FileCheckpoint.message_id)
+        )
+        return {message_id: count for message_id, count in rows.all()}
+
+    async def checkpoints_since(
+        self, conversation_id: uuid.UUID, message_id: uuid.UUID
+    ) -> Sequence[FileCheckpoint]:
+        """Les écritures de cette réponse et des suivantes, des plus récentes aux plus anciennes."""
+        result = await self._session.scalars(
+            select(FileCheckpoint)
+            .where(
+                FileCheckpoint.conversation_id == conversation_id,
+                FileCheckpoint.message_id >= message_id,
+                FileCheckpoint.reverted.is_(False),
+            )
+            .order_by(FileCheckpoint.id.desc())
+        )
+        return result.all()
+
+    async def delete_messages_after(
+        self, conversation_id: uuid.UUID, message_id: uuid.UUID
+    ) -> None:
+        """Efface les messages venus après celui-ci (les identifiants uuid7 suivent l'ordre)."""
+        await self._session.execute(
+            delete(Message).where(
+                Message.conversation_id == conversation_id, Message.id > message_id
+            )
+        )
 
 
 class ProjectRepository:

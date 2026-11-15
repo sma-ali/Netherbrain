@@ -41,6 +41,9 @@ class ModelInfo(BaseModel):
     tools: bool = False
     # Sait lire des images : sans ça, impossible de lui en envoyer.
     vision: bool = False
+    # La fenêtre de contexte vraiment utilisée, en tokens (pour Ollama, celle demandée à
+    # chaque appel) ; None si on ne la connaît pas.
+    context_window: int | None = None
 
 
 class ProviderStatus(BaseModel):
@@ -327,6 +330,8 @@ class AgentStep(BaseModel):
     diffs: list[FileDiff] | None = None
     # L'ancien format, un seul fichier : les réponses enregistrées avant `diffs` le gardent.
     diff: FileDiff | None = None
+    # La longueur du texte de la réponse au moment de l'appel ; absent des anciennes réponses.
+    at: int | None = None
 
 
 class ApprovalRequest(BaseModel):
@@ -363,13 +368,45 @@ class StoredMessage(BaseModel):
     task: str | None = None
     rating: int | None = None
     rating_reason: str | None = None
+    # Fichiers écrits par l'agent dans cette réponse et pas encore annulés.
+    changes: int = 0
     # Les fichiers joints à ce message (messages de l'utilisateur).
     attachments: list[AttachmentInfo] = Field(default_factory=list)
     created_at: datetime
 
 
+class RevertConflict(BaseModel):
+    path: str
+    reason: str
+
+
+class RevertResult(BaseModel):
+    """Les fichiers remis comme avant, et ceux laissés tels quels (modifiés depuis…)."""
+
+    restored: list[str]
+    conflicts: list[RevertConflict]
+
+
 class ConversationDetail(ConversationSummary):
     messages: list[StoredMessage]
+    # La conversation compactée : le résumé envoyé au modèle à la place des messages jusqu'à
+    # `summary_until` (inclus), qui restent affichés.
+    summary: str | None = None
+    summary_until: uuid.UUID | None = None
+
+
+class CompactRequest(BaseModel):
+    """Le modèle qui écrit le résumé : en général, celui de la conversation."""
+
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+
+
+class CompactResult(BaseModel):
+    summary: str
+    summary_until: uuid.UUID
+    # Messages résumés par ce compactage (sans compter ceux d'un résumé précédent).
+    summarized: int
 
 
 class SendMessageRequest(BaseModel):
@@ -380,6 +417,9 @@ class SendMessageRequest(BaseModel):
     attachment_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     # Mode agent : le modèle peut lire et modifier les fichiers du projet avec ses outils.
     agent: bool = False
+    # Refaire la dernière réponse : le dernier message de l'utilisateur repart (le contenu
+    # envoyé est ignoré), avec ce modèle, et les réponses qui le suivaient sont effacées.
+    regenerate: bool = False
 
 
 # --- Projets et dossier de travail ---

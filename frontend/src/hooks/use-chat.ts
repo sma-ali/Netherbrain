@@ -3,6 +3,9 @@ import { useCallback, useRef, useState } from "react"
 import {
   approveTool,
   createConversation,
+  compactConversation,
+  revertChanges,
+  type RevertResult,
   getConversation,
   streamChat,
   streamMessage,
@@ -19,6 +22,7 @@ import {
   type ToolDecision,
 } from "@/lib/api"
 import { fromAttachmentInfo, type AttachmentItem } from "@/lib/attachments"
+import { upToLastQuestion } from "@/lib/history"
 
 export interface UIMessage {
   id: string
@@ -40,6 +44,10 @@ export interface UIMessage {
   serverId?: string
   rating?: Rating | null
   ratingReason?: RatingReason | null
+  // L'heure de la demande (réponse en cours) : la ligne d'activité en tire le temps écoulé.
+  startedAt?: number
+  // Écritures de l'agent encore annulables ; absent pendant la session : déduit des étapes.
+  changes?: number
 }
 
 export type ChatStatus = "idle" | "streaming"
@@ -58,6 +66,8 @@ interface SendOptions {
   agent?: boolean
   /** Les fichiers joints au message, déjà envoyés et lus par le serveur. */
   attachments?: AttachmentItem[]
+  /** Refaire la dernière réponse : `content` est alors le dernier message, déjà envoyé. */
+  regenerate?: boolean
 }
 
 /** Remplace un appel d'outil dans la liste, sans toucher aux autres. */
@@ -74,6 +84,12 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [messages, setMessages] = useState<UIMessage[]>([])
   const [status, setStatus] = useState<ChatStatus>("idle")
+  // Conversation compactée : le résumé, et le dernier message qu'il remplace auprès du modèle.
+  const [summary, setSummary] = useState<{ text: string; until: string } | null>(null)
+  // Les réponses mesurées avant un compactage ne disent plus rien de la place prise : la jauge
+  // ne regarde que celles venues après ce rang.
+  const [measuredFrom, setMeasuredFrom] = useState(0)
+  const [compacting, setCompacting] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   // La dernière conversation demandée : ignore les réponses arrivées trop tard
   // si l'utilisateur a cliqué entre-temps sur une autre (« race condition »).
@@ -111,7 +127,7 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
     async (
       content: string,
       model: ModelInfo,
-      { projectId = null, agent = false, attachments = [] }: SendOptions = {},
+      { projectId = null, agent = false, attachments = [], regenerate = false }: SendOptions = {},
     ) => {
       const userMessage: UIMessage = {
         id: crypto.randomUUID(),
@@ -121,11 +137,19 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
       }
       const assistantId = crypto.randomUUID()
 
-      setMessages((prev) => [
-        ...prev,
-        userMessage,
-        { id: assistantId, role: "assistant", content: "", model },
-      ])
+      const answer: UIMessage = {
+        id: assistantId,
+        role: "assistant",
+        content: "",
+        model,
+        startedAt: Date.now(),
+      }
+      // Refaire : on garde tout jusqu'au dernier message de l'utilisateur, la nouvelle réponse
+      // remplace celles qui suivaient.
+      const asked = upToLastQuestion(messages)
+      setMessages((prev) =>
+        regenerate ? [...upToLastQuestion(prev), answer] : [...prev, userMessage, answer],
+      )
 
       const patchAnswer = (update: (message: UIMessage) => Partial<UIMessage>) =>
         setMessages((prev) =>
@@ -146,11 +170,12 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
           events = streamMessage(id, model, content, controller.signal, {
             agent,
             attachmentIds: attachments.map((attachment) => attachment.id),
+            regenerate,
           })
         } else {
           // Sans historique côté serveur, toute la conversation part à chaque requête
           // (les API de LLM sont sans état).
-          const history = [...messages, userMessage]
+          const history = (regenerate ? asked : [...messages, userMessage])
             .filter((message) => message.content)
             .map(({ role, content }) => ({ role, content }))
           events = streamChat(model, history, controller.signal)
@@ -192,6 +217,7 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
                     summary: event.summary,
                     status: "running",
                     output: "",
+                    at: m.content.length,
                   },
                 ],
               }))
@@ -276,6 +302,25 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
     }
   }, [])
 
+  /**
+   * Annule les écritures de l'agent dans cette réponse et dans les suivantes. Les réponses
+   * concernées n'ont plus rien à annuler, même si un fichier a été laissé (modifié depuis).
+   */
+  const revert = useCallback(
+    async (localId: string): Promise<RevertResult | null> => {
+      const id = conversationRef.current
+      const index = messages.findIndex((message) => message.id === localId)
+      const target = messages[index]
+      if (id === null || !target?.serverId) return null
+      const result = await revertChanges(id, target.serverId)
+      setMessages((prev) =>
+        prev.map((message, position) => (position >= index ? { ...message, changes: 0 } : message)),
+      )
+      return result
+    },
+    [messages],
+  )
+
   /** Votre avis sur une réponse, affiché tout de suite puis enregistré. */
   const rate = useCallback(
     async (localId: string, rating: Rating | null, reason: RatingReason | null = null) => {
@@ -308,10 +353,17 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
       abortRef.current?.abort()
       select(id)
       setMessages([])
+      setSummary(null)
+      setMeasuredFrom(0)
       try {
         const conversation = await getConversation(id)
         if (requestedRef.current !== id) return null
         setMessages(conversation.messages.map(toUIMessage))
+        setSummary(
+          conversation.summary && conversation.summary_until
+            ? { text: conversation.summary, until: conversation.summary_until }
+            : null,
+        )
         return conversation
       } catch (error) {
         if (requestedRef.current !== id) return null
@@ -327,9 +379,38 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
     abortRef.current?.abort()
     select(null)
     setMessages([])
+    setSummary(null)
+    setMeasuredFrom(0)
   }, [select])
 
+  /**
+   * Compacte la conversation : le modèle résume les anciens messages, qui ne lui seront plus
+   * envoyés. false : rien à compacter. Lève une erreur si le résumé a échoué.
+   */
+  const compact = useCallback(
+    async (model: ModelInfo): Promise<boolean> => {
+      const id = conversationRef.current
+      if (id === null) return false
+      setCompacting(true)
+      try {
+        const result = await compactConversation(id, model)
+        if (result === null || requestedRef.current !== id) return false
+        setSummary({ text: result.summary, until: result.summary_until })
+        setMeasuredFrom(messages.length)
+        return true
+      } finally {
+        setCompacting(false)
+      }
+    },
+    [messages.length],
+  )
+
   return {
+    revert,
+    summary,
+    measuredFrom,
+    compacting,
+    compact,
     conversationId,
     messages,
     status,
@@ -362,5 +443,6 @@ function toUIMessage(message: StoredMessage): UIMessage {
     serverId: message.id,
     rating: message.rating ?? null,
     ratingReason: message.rating_reason ?? null,
+    changes: message.changes ?? 0,
   }
 }

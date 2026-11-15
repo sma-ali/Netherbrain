@@ -620,3 +620,22 @@ def test_a_commit_waits_for_the_user_who_sees_the_changes(
     assert [diff["path"] for diff in request["diffs"]] == ["notes.md"]
     assert event_of(response, "tool_result")["status"] == "done"
     assert run(Toolbox(folder), "git_status") == "## main"
+
+
+def test_each_step_remembers_where_it_falls_in_the_text(client, workspace, use_providers):
+    use_providers(
+        FakeProvider(
+            turns=[
+                [TokenEvent(content="Je lis."), tool_call("read_file", '{"path": "app.py"}')],
+                [TokenEvent(content="Fini.")],
+            ]
+        )
+    )
+    conversation_id, _ = make_project(client, workspace, {"app.py": "print(1)\n"})
+
+    ask(client, conversation_id, "Lis le fichier")
+
+    answer = client.get(f"/api/conversations/{conversation_id}").json()["messages"][-1]
+    assert answer["content"] == "Je lis.Fini."
+    # L'interface coupe le texte à cet endroit pour y afficher l'outil.
+    assert answer["steps"][0]["at"] == len("Je lis.")

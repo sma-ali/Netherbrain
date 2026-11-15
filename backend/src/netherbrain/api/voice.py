@@ -12,6 +12,7 @@ from netherbrain.schemas import TranscriptOut, VoiceStatus
 from netherbrain.voice import (
     RecordingTooLongError,
     Transcriber,
+    TranscriberBusyError,
     UnreadableRecordingError,
     VoiceModelError,
     VoiceUnavailableError,
@@ -52,8 +53,13 @@ async def transcribe(
     settings: SettingsDep,
     audio: Annotated[UploadFile, File()],
     language: Annotated[str | None, Form(max_length=8)] = None,
+    draft: Annotated[bool, Form()] = False,
 ) -> TranscriptOut:
-    """Transcrit un enregistrement (webm, ogg, wav, mp3…) ; sans `language`, Whisper la devine."""
+    """Transcrit un enregistrement (webm, ogg, wav, mp3…) ; sans `language`, Whisper la devine.
+
+    `draft` : aperçu pendant qu'on parle, plus rapide, sur les dernières secondes seulement ;
+    refusé (409) plutôt que mis en file si une autre transcription tourne.
+    """
     data = await audio.read(settings.whisper_max_bytes + 1)
     if len(data) > settings.whisper_max_bytes:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail="Recording too long")
@@ -61,9 +67,13 @@ async def transcribe(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Empty recording")
     try:
         # Le calcul occupe le processeur : hors de la boucle, pour ne pas bloquer les streams.
-        transcript = await anyio.to_thread.run_sync(transcriber.transcribe, data, language or None)
+        transcript = await anyio.to_thread.run_sync(
+            transcriber.transcribe, data, language or None, draft
+        )
     except VoiceUnavailableError as exc:
         raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, detail=str(exc)) from exc
+    except TranscriberBusyError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except VoiceModelError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except RecordingTooLongError as exc:

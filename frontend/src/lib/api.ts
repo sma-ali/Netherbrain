@@ -16,6 +16,8 @@ export interface ModelInfo {
   tools?: boolean
   // Sait lire des images : sans ça, impossible de lui en envoyer.
   vision?: boolean
+  // La fenêtre de contexte vraiment utilisée, en tokens ; absente si on ne la connaît pas.
+  context_window?: number | null
 }
 
 export interface ProviderStatus {
@@ -90,6 +92,9 @@ export interface AgentStep {
   diffs?: FileDiff[] | null
   // L'ancien format, un seul fichier, des réponses enregistrées avant `diffs`.
   diff?: FileDiff | null
+  // Où l'appel tombe dans le texte de la réponse (sa longueur à ce moment) ; absent des
+  // anciennes réponses, qui montrent alors les outils avant le texte.
+  at?: number | null
 }
 
 // once, always, deny : pour une action ; answer : pour répondre à une question de l'agent.
@@ -187,6 +192,8 @@ export interface StoredMessage {
   task?: string | null
   rating?: Rating | null
   rating_reason?: RatingReason | null
+  // Fichiers écrits par l'agent dans cette réponse et pas encore annulés.
+  changes?: number
   // Les fichiers joints à ce message (messages de l'utilisateur).
   attachments: AttachmentInfo[]
   created_at: string
@@ -196,6 +203,23 @@ export type Rating = 1 | -1
 export type RatingReason = "wrong" | "slow" | "off_topic" | "made_up" | "incomplete"
 
 /** Votre avis sur une réponse ; `rating` à null le retire. */
+export interface RevertResult {
+  restored: string[]
+  conflicts: { path: string; reason: string }[]
+}
+
+/** Remet les fichiers écrits par l'agent dans cette réponse, et dans les suivantes. */
+export async function revertChanges(
+  conversationId: string,
+  messageId: string,
+): Promise<RevertResult> {
+  const response = await request(
+    `/api/conversations/${conversationId}/messages/${messageId}/revert`,
+    { method: "POST" },
+  )
+  return response.json()
+}
+
 export async function rateMessage(
   conversationId: string,
   messageId: string,
@@ -251,6 +275,16 @@ export async function fetchModelsQuality(signal?: AbortSignal): Promise<ModelQua
 
 export interface ConversationDetail extends ConversationSummary {
   messages: StoredMessage[]
+  // Conversation compactée : le modèle reçoit ce résumé à la place des messages jusqu'à
+  // summary_until (inclus), qui restent affichés.
+  summary?: string | null
+  summary_until?: string | null
+}
+
+export interface CompactResult {
+  summary: string
+  summary_until: string
+  summarized: number
 }
 
 // --- Comparaisons enregistrées ---
@@ -404,6 +438,27 @@ export async function getConversation(id: string): Promise<ConversationDetail> {
   return response.json()
 }
 
+/**
+ * Fait résumer les anciens messages par ce modèle ; le dernier échange reste tel quel.
+ * null : rien à compacter (un seul échange depuis le dernier résumé).
+ */
+export async function compactConversation(
+  id: string,
+  model: ModelInfo,
+): Promise<CompactResult | null> {
+  try {
+    const response = await request(`/api/conversations/${id}/compact`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: model.provider, model: model.id }),
+    })
+    return await response.json()
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) return null
+    throw error
+  }
+}
+
 export async function deleteConversation(id: string): Promise<void> {
   await request(`/api/conversations/${id}`, { method: "DELETE" })
 }
@@ -418,7 +473,11 @@ export async function* streamMessage(
   model: ModelInfo,
   content: string,
   signal: AbortSignal,
-  { attachmentIds = [], agent = false }: { attachmentIds?: string[]; agent?: boolean } = {},
+  {
+    attachmentIds = [],
+    agent = false,
+    regenerate = false,
+  }: { attachmentIds?: string[]; agent?: boolean; regenerate?: boolean } = {},
 ): AsyncGenerator<ChatEvent> {
   const response = await request(`/api/conversations/${conversationId}/messages`, {
     method: "POST",
@@ -429,6 +488,7 @@ export async function* streamMessage(
       content,
       attachment_ids: attachmentIds,
       agent,
+      regenerate,
     }),
     signal,
   })
@@ -775,6 +835,16 @@ function toChatEvent({ event, data }: SSEMessage): ChatEvent | null {
   }
 }
 
+/** Une erreur renvoyée par l'API, avec son code HTTP. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
 async function request(path: string, init: RequestInit): Promise<Response> {
   let response: Response
   try {
@@ -783,7 +853,7 @@ async function request(path: string, init: RequestInit): Promise<Response> {
     if (init.signal?.aborted) throw error
     throw new Error(`Cannot reach the Netherbrain API at ${API_URL}`)
   }
-  if (!response.ok) throw new Error(await errorMessage(response))
+  if (!response.ok) throw new ApiError(await errorMessage(response), response.status)
   return response
 }
 
@@ -903,9 +973,17 @@ export async function fetchVoiceStatus(signal?: AbortSignal): Promise<VoiceStatu
 }
 
 /** Transcrit un enregistrement du micro, sur la machine (Whisper). */
-export async function transcribeAudio(audio: Blob, signal?: AbortSignal): Promise<string> {
+/**
+ * Transcrit un enregistrement. `draft` : aperçu pendant qu'on parle (rapide, dernières secondes
+ * seulement), refusé avec une erreur 409 si une autre transcription tourne déjà.
+ */
+export async function transcribeAudio(
+  audio: Blob,
+  { signal, draft = false }: { signal?: AbortSignal; draft?: boolean } = {},
+): Promise<string> {
   const form = new FormData()
   form.append("audio", audio, audio.type.includes("ogg") ? "dictee.ogg" : "dictee.webm")
+  if (draft) form.append("draft", "true")
   const response = await request("/api/voice/transcribe", { method: "POST", body: form, signal })
   const body: { text: string } = await response.json()
   return body.text

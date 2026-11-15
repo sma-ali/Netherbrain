@@ -69,6 +69,10 @@ class Conversation(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+    # Le résumé des anciens messages, quand la conversation a été compactée : le modèle reçoit
+    # ce résumé à leur place, et seulement les messages venus après `summary_until`.
+    summary: Mapped[str | None] = mapped_column(Text)
+    summary_until: Mapped[uuid.UUID | None]
 
     # lazy="raise" : accéder aux messages sans les avoir chargés explicitement lève une
     # erreur, au lieu de lancer une requête en douce (impossible en asynchrone, de toute façon).
@@ -336,3 +340,25 @@ class BenchResult(Base):
     judge_notes: Mapped[dict[str, Any] | None] = mapped_column(
         JSON().with_variant(JSONB(), "postgresql")
     )
+
+
+class FileCheckpoint(Base):
+    """Un fichier écrit par l'agent : son contenu d'avant et d'après, pour pouvoir l'annuler.
+
+    Rattaché à la réponse qui l'a écrit (son identifiant, choisi avant le stream : la réponse
+    n'est enregistrée qu'à la fin, d'où l'absence de clé étrangère vers `messages`).
+    """
+
+    __tablename__ = "file_checkpoints"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid7)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    message_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    # Le chemin absolu du fichier, tel qu'écrit.
+    path: Mapped[str] = mapped_column(Text)
+    # None : le fichier n'existait pas avant.
+    before: Mapped[str | None] = mapped_column(Text)
+    after: Mapped[str] = mapped_column(Text)
+    reverted: Mapped[bool] = mapped_column(default=False, server_default=false())

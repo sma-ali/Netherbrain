@@ -14,8 +14,15 @@ from typing import Any, Protocol
 SAMPLE_RATE = 16_000
 
 
+# L'aperçu pendant qu'on parle ne retranscrit que la fin : assez pour se relire, sans que
+# chaque aperçu coûte plus cher à mesure que l'enregistrement s'allonge.
+DRAFT_WINDOW_S = 30
+
+
 class Transcriber(Protocol):
-    def transcribe(self, audio: bytes, language: str | None = None) -> Transcript: ...
+    def transcribe(
+        self, audio: bytes, language: str | None = None, draft: bool = False
+    ) -> Transcript: ...
 
 
 @dataclass(frozen=True)
@@ -41,6 +48,10 @@ class UnreadableRecordingError(Exception):
     """L'audio ne se décode pas (format inconnu, enregistrement coupé)."""
 
 
+class TranscriberBusyError(Exception):
+    """Un aperçu demandé pendant une autre transcription : il est sauté, pas mis en file."""
+
+
 def voice_installed() -> bool:
     try:
         import faster_whisper  # noqa: F401
@@ -62,25 +73,38 @@ class WhisperTranscriber:
         self._model: Any = None
         self._lock = threading.Lock()
 
-    def transcribe(self, audio: bytes, language: str | None = None) -> Transcript:
-        with self._lock:
-            model = self._load()
-            from faster_whisper import decode_audio
+    def transcribe(
+        self, audio: bytes, language: str | None = None, draft: bool = False
+    ) -> Transcript:
+        # Un aperçu n'attend jamais : la transcription finale passe toujours avant lui.
+        if not self._lock.acquire(blocking=not draft):
+            raise TranscriberBusyError("Another transcription is running")
+        try:
+            return self._transcribe(audio, language, draft)
+        finally:
+            self._lock.release()
 
-            # Décoder d'abord, pour connaître la durée : quelques Mo d'audio très compressé
-            # peuvent faire des heures, que Whisper mettrait des heures à transcrire.
-            try:
-                samples = decode_audio(io.BytesIO(audio), sampling_rate=SAMPLE_RATE)
-            except Exception as exc:
-                raise UnreadableRecordingError(str(exc) or type(exc).__name__) from exc
-            if len(samples) / SAMPLE_RATE > self._max_seconds:
-                raise RecordingTooLongError(f"Recordings are limited to {self._max_seconds:g} s")
-            # vad_filter : saute les silences (début et fin d'enregistrement, pauses).
-            segments, info = model.transcribe(
-                samples, language=language, vad_filter=True, beam_size=5
-            )
-            text = " ".join(segment.text.strip() for segment in segments).strip()
-            return Transcript(text=text, language=info.language, duration_s=info.duration)
+    def _transcribe(self, audio: bytes, language: str | None, draft: bool) -> Transcript:
+        model = self._load()
+        from faster_whisper import decode_audio
+
+        # Décoder d'abord, pour connaître la durée : quelques Mo d'audio très compressé
+        # peuvent faire des heures, que Whisper mettrait des heures à transcrire.
+        try:
+            samples = decode_audio(io.BytesIO(audio), sampling_rate=SAMPLE_RATE)
+        except Exception as exc:
+            raise UnreadableRecordingError(str(exc) or type(exc).__name__) from exc
+        if len(samples) / SAMPLE_RATE > self._max_seconds:
+            raise RecordingTooLongError(f"Recordings are limited to {self._max_seconds:g} s")
+        if draft:
+            samples = samples[-DRAFT_WINDOW_S * SAMPLE_RATE :]
+        # vad_filter : saute les silences (début et fin d'enregistrement, pauses). Un
+        # aperçu prend le chemin rapide (beam_size=1) : il sera remplacé par le texte final.
+        segments, info = model.transcribe(
+            samples, language=language, vad_filter=True, beam_size=1 if draft else 5
+        )
+        text = " ".join(segment.text.strip() for segment in segments).strip()
+        return Transcript(text=text, language=info.language, duration_s=info.duration)
 
     def _load(self) -> Any:
         if self._model is None:

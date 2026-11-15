@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from netherbrain.advisor.needs import needs_from_keywords
 from netherbrain.agent.approvals import Reply
+from netherbrain.agent.checkpoints import MAX_CHECKPOINT_CHARS, restore
 from netherbrain.agent.tools import Toolbox
 from netherbrain.api.deps import (
     ApprovalsDep,
@@ -34,7 +35,8 @@ from netherbrain.api.streaming import (
     stream_agent,
     stream_answer,
 )
-from netherbrain.db.models import Conversation, Message
+from netherbrain.compaction import CompactError, summarize
+from netherbrain.db.models import Conversation, FileCheckpoint, Message
 from netherbrain.db.repository import (
     ConversationRepository,
     DocumentRepository,
@@ -43,15 +45,20 @@ from netherbrain.db.repository import (
 )
 from netherbrain.projects.prompt import OUTSIDE_PROJECT, build_project_context
 from netherbrain.projects.workspace import Workspace, locate_project
+from netherbrain.providers import ProviderError
 from netherbrain.rag.context import attachment_context
 from netherbrain.rag.images import add_images, can_read_images
 from netherbrain.schemas import (
     ApprovalRequest,
     ChatMessage,
+    CompactRequest,
+    CompactResult,
     ConversationDetail,
     ConversationSummary,
     CreateConversationRequest,
     RateMessageRequest,
+    RevertConflict,
+    RevertResult,
     SendMessageRequest,
     Source,
     StoredMessage,
@@ -121,8 +128,14 @@ async def create_conversation(
 
 @router.get("/{conversation_id}")
 async def get_conversation(conversation_id: uuid.UUID, session: DbSession) -> ConversationDetail:
-    conversation = await get_or_404(ConversationRepository(session), conversation_id)
-    return ConversationDetail.model_validate(conversation)
+    repository = ConversationRepository(session)
+    conversation = await get_or_404(repository, conversation_id)
+    detail = ConversationDetail.model_validate(conversation)
+    # Ce que l'agent a écrit et qu'on peut encore annuler, réponse par réponse.
+    changes = await repository.pending_changes(conversation_id)
+    for message in detail.messages:
+        message.changes = changes.get(message.id, 0)
+    return detail
 
 
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -161,14 +174,35 @@ async def send_message(
     conversation = await get_or_404(repository, conversation_id)
     provider = get_provider_or_404(registry, request.provider)
     documents = DocumentRepository(session)
-    await check_attachments(documents, conversation_id, request.attachment_ids)
 
-    past = [m for m in conversation.messages if m.content]
+    # Refaire la dernière réponse : on repart du dernier message de l'utilisateur, tel
+    # qu'enregistré, avec ses fichiers joints.
+    regenerated = None
+    attachment_ids = request.attachment_ids
+    content = request.content
+    if request.regenerate:
+        asked = [m for m in conversation.messages if m.role == "user"]
+        if not asked:
+            raise HTTPException(status_code=400, detail="Nothing to answer again")
+        regenerated = asked[-1]
+        content, attachment_ids = regenerated.content, []
+    await check_attachments(documents, conversation_id, attachment_ids)
+
+    # Une conversation compactée : les messages résumés ne repartent plus, le résumé les
+    # remplace dans le message système.
+    cut = conversation.summary_until
+    past = [
+        m
+        for m in conversation.messages
+        if m.content
+        and (regenerated is None or m.id < regenerated.id)
+        and (cut is None or m.id > cut)
+    ]
     history = [ChatMessage(role=m.role, content=m.content) for m in past]
-    history.append(ChatMessage(role="user", content=request.content))
+    history.append(ChatMessage(role="user", content=content))
 
     # Les images partent avec le message qui les a envoyées, si le modèle sait les lire.
-    if images := await documents.images(conversation_id, request.attachment_ids):
+    if images := await documents.images(conversation_id, attachment_ids):
         try:
             async with asyncio.timeout(settings.provider_list_timeout):
                 vision = await can_read_images(provider, request.model)
@@ -181,7 +215,7 @@ async def send_message(
             )
         add_images(
             history,
-            [m.id for m in past] + [None],
+            [m.id for m in past] + [regenerated.id if regenerated else None],
             images,
             limit=settings.max_images_sent,
             # Sans réponse du fournisseur, on tente : il refusera lui-même s'il ne sait pas.
@@ -205,13 +239,15 @@ async def send_message(
     # en entier s'ils sont courts, sinon les passages les plus proches de la question.
     attachments = await attachment_context(
         conversation_id,
-        request.content,
-        request.attachment_ids,
+        content,
+        attachment_ids,
         documents=documents,
         embedder=embedder,
         inline_limit=settings.attachment_inline_chars,
         top_k=settings.rag_top_k,
     )
+    if conversation.summary:
+        system.append(SUMMARY_INTRO + conversation.summary)
     if attachments.system:
         system.append(attachments.system)
     if system:
@@ -230,17 +266,20 @@ async def send_message(
         else None
     )
 
-    if conversation.title is None:
-        conversation.title = make_title(request.content)
-    message = await repository.add_message(conversation_id, role="user", content=request.content)
-    if request.attachment_ids:
-        await documents.attach(conversation_id, request.attachment_ids, message.id)
+    if regenerated is not None:
+        await repository.delete_messages_after(conversation_id, regenerated.id)
+    else:
+        if conversation.title is None:
+            conversation.title = make_title(content)
+        message = await repository.add_message(conversation_id, role="user", content=content)
+        if attachment_ids:
+            await documents.attach(conversation_id, attachment_ids, message.id)
     await session.commit()
 
     # L'identifiant de la réponse, choisi d'avance : l'interface le reçoit dès le début du
     # stream, pour pouvoir donner son avis sans recharger la conversation.
     answer_id = uuid.uuid7()
-    task = "agent" if toolbox is not None else needs_from_keywords(request.content).tasks[0]
+    task = "agent" if toolbox is not None else needs_from_keywords(content).tasks[0]
 
     async def event_stream() -> AsyncIterator[str]:
         result = StreamResult()
@@ -286,6 +325,83 @@ async def send_message(
                 )
 
     return sse_response(event_stream())
+
+
+@router.post("/{conversation_id}/messages/{message_id}/revert")
+async def revert_changes(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    session: DbSession,
+    reach: ReachDep,
+    workspace: WorkspaceDep,
+) -> RevertResult:
+    """Remet les fichiers écrits par l'agent dans cette réponse, et dans les suivantes, comme
+    ils étaient avant. Un fichier modifié depuis n'est pas touché : il est signalé."""
+    repository = ConversationRepository(session)
+    conversation = await get_or_404(repository, conversation_id)
+    checkpoints = await repository.checkpoints_since(conversation_id, message_id)
+    if not checkpoints:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Nothing to undo")
+    restored = await anyio.to_thread.run_sync(restore, checkpoints, reach.root)
+    for checkpoint in restored.done:
+        checkpoint.reverted = True
+    await session.commit()
+
+    project = await project_of(session, conversation, reach, workspace)
+    folder = project[1] if project else None
+
+    def shown(path: str) -> str:
+        file = Path(path)
+        return str(file.relative_to(folder)) if folder and file.is_relative_to(folder) else path
+
+    return RevertResult(
+        restored=[shown(c.path) for c in restored.done],
+        conflicts=[RevertConflict(path=shown(c.path), reason=r) for c, r in restored.conflicts],
+    )
+
+
+SUMMARY_INTRO = (
+    "The beginning of this conversation was compacted to fit your context window. "
+    "Summary of the earlier messages, which you no longer see:\n"
+)
+
+
+@router.post("/{conversation_id}/compact")
+async def compact_conversation(
+    conversation_id: uuid.UUID,
+    request: CompactRequest,
+    registry: Registry,
+    session: DbSession,
+    settings: SettingsDep,
+) -> CompactResult:
+    """Fait résumer les anciens messages par le modèle ; le dernier échange reste tel quel.
+
+    Les messages restent enregistrés et affichés. Le modèle reçoit ensuite le résumé à leur
+    place : la conversation tient de nouveau dans sa fenêtre de contexte. Compacter encore
+    reprend l'ancien résumé dans le nouveau.
+    """
+    conversation = await get_or_404(ConversationRepository(session), conversation_id)
+    provider = get_provider_or_404(registry, request.provider)
+    cut = conversation.summary_until
+    pending = [m for m in conversation.messages if cut is None or m.id > cut]
+    asked = [index for index, m in enumerate(pending) if m.role == "user"]
+    # Le dernier échange reste en entier : c'est celui dont on est en train de parler.
+    older = pending[: asked[-1]] if asked else pending
+    if not older:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Nothing to compact yet")
+    try:
+        async with asyncio.timeout(settings.judge_timeout):
+            summary = await summarize(provider, request.model, older, conversation.summary)
+    except TimeoutError as exc:
+        raise HTTPException(
+            status.HTTP_504_GATEWAY_TIMEOUT, detail=f"{request.model} took too long"
+        ) from exc
+    except (ProviderError, CompactError) as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    conversation.summary = summary
+    conversation.summary_until = older[-1].id
+    await session.commit()
+    return CompactResult(summary=summary, summary_until=older[-1].id, summarized=len(older))
 
 
 @router.post("/{conversation_id}/approvals/{call_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -336,6 +452,19 @@ async def save_answer(
                 sources=[s.model_dump(mode="json") for s in sources] or None,
                 steps=result.steps or None,
             )
+            if answer_id is not None:
+                for change in result.changes:
+                    if len(change.before or "") + len(change.after) > MAX_CHECKPOINT_CHARS:
+                        continue
+                    session.add(
+                        FileCheckpoint(
+                            conversation_id=conversation_id,
+                            message_id=answer_id,
+                            path=str(change.path),
+                            before=change.before,
+                            after=change.after,
+                        )
+                    )
             await session.commit()
     except SQLAlchemyError, OSError:
         # La réponse est déjà partie : impossible de prévenir le client, on journalise.

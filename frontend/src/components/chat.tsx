@@ -2,17 +2,21 @@
 
 import {
   ArrowDown,
+  ChevronRight,
   BrainCircuit,
   Folder,
   FolderSymlink,
   GitBranch,
   RotateCw,
   SquarePen,
+  Undo2,
   Upload,
   Wrench,
 } from "lucide-react"
 import { usePathname, useSearchParams } from "next/navigation"
-import { useEffect, useEffectEvent, useState, type DragEvent } from "react"
+import { Fragment, useEffect, useEffectEvent, useState, type DragEvent } from "react"
+import ReactMarkdown from "react-markdown"
+import remarkGfm from "remark-gfm"
 
 import { AddProjectDialog } from "@/components/add-project-dialog"
 import { ProjectFoldersDialog } from "@/components/project-folders-dialog"
@@ -24,9 +28,11 @@ import { ConversationTree } from "@/components/conversation-tree"
 import { Message } from "@/components/message"
 import { ModelPicker } from "@/components/model-picker"
 import { Sidebar } from "@/components/sidebar"
+import { formatTokens } from "@/components/message"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { useAttachments } from "@/hooks/use-attachments"
-import { useChat } from "@/hooks/use-chat"
+import { useChat, type UIMessage } from "@/hooks/use-chat"
 import { useModelCheck } from "@/hooks/use-model-check"
 import { useModelMemory } from "@/hooks/use-model-memory"
 import { useStickToBottom } from "@/hooks/use-stick-to-bottom"
@@ -41,6 +47,7 @@ import {
   type ConversationSummary,
   type Project,
   type ProviderStatus,
+  type RevertResult,
 } from "@/lib/api"
 import {
   filesFromDrop,
@@ -49,6 +56,8 @@ import {
   isLargeFolder,
   type PickedFile,
 } from "@/lib/attachments"
+import { AUTO_COMPACT_RATIO, contextUsage, type ContextUsage } from "@/lib/context"
+import { writes } from "@/lib/diff"
 import { defaultModel, rememberPick } from "@/lib/models"
 import { chatPath, conversationIdFromPath } from "@/lib/routes"
 import { cn } from "@/lib/utils"
@@ -69,6 +78,11 @@ export function Chat() {
     approve,
     rate,
     ensureConversation,
+    revert,
+    summary,
+    measuredFrom,
+    compacting,
+    compact,
   } = useChat({
     persist: conversations.status !== "error",
     onSaved: conversations.refresh,
@@ -198,6 +212,19 @@ export function Chat() {
   })
   useEffect(() => followConversation(conversationId), [conversationId])
 
+  // Échap interrompt la réponse où que soit le focus, comme dans Claude Code ; une fenêtre
+  // ouverte garde Échap pour se fermer.
+  const interrupt = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || status !== "streaming") return
+    if (document.querySelector("[role=dialog]")) return
+    stop()
+  })
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => interrupt(event)
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
+
   // Le titre de l'onglet : celui de la conversation.
   const title = conversations.items.find((c) => c.id === conversationId)?.title
   useEffect(() => {
@@ -295,6 +322,32 @@ export function Chat() {
           m.id === guard.check?.suggestion?.model,
       )
     : undefined
+  // La place prise dans la fenêtre du modèle, et le compactage (à la main ou automatique).
+  const usage = contextUsage(messages.slice(measuredFrom), model?.context_window)
+  const [compactError, setCompactError] = useState<string | null>(null)
+  const runCompact = async () => {
+    if (!model || !conversationId) return
+    setCompactError(null)
+    try {
+      await compact(model)
+    } catch (error) {
+      setCompactError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  // Annuler les écritures de l'agent : celles de cette réponse et des suivantes, après accord.
+  const [reverted, setReverted] = useState<RevertResult | { error: string } | null>(null)
+  const handleRevert = async (index: number) => {
+    const later = messages.slice(index + 1).some((message) => pendingWrites(message) > 0)
+    const question = `Put back the files this answer${later ? " and the later ones" : ""} changed, as they were before? Files you changed since are left alone. Commands the agent ran are not undone.`
+    if (!window.confirm(question)) return
+    try {
+      setReverted(await revert(messages[index].id))
+    } catch (error) {
+      setReverted({ error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
   const notices = (
     <>
       {guard.check && suggested && (
@@ -340,6 +393,34 @@ export function Chat() {
           project&apos;s folder.
         </ComposerNotice>
       )}
+      {reverted && (
+        <ComposerNotice
+          tone={"error" in reverted || reverted.conflicts.length > 0 ? "warning" : "info"}
+          onDismiss={() => setReverted(null)}
+        >
+          {"error" in reverted ? (
+            <>Could not undo the changes: {reverted.error}</>
+          ) : (
+            <>
+              {reverted.restored.length > 0 &&
+                `Put back ${reverted.restored.length} ${reverted.restored.length === 1 ? "file" : "files"} as before: ${[...new Set(reverted.restored)].join(", ")}. `}
+              {reverted.conflicts.length > 0 &&
+                `Left alone: ${reverted.conflicts.map((c) => `${c.path} (${c.reason})`).join(", ")}.`}
+            </>
+          )}
+        </ComposerNotice>
+      )}
+      {compacting && (
+        <ComposerNotice>
+          Compacting: {model?.id} summarizes the older messages so the conversation fits in its
+          context window again…
+        </ComposerNotice>
+      )}
+      {compactError && (
+        <ComposerNotice tone="warning" onDismiss={() => setCompactError(null)}>
+          Could not compact the conversation: {compactError}
+        </ComposerNotice>
+      )}
       {largeFolder && (
         <ComposerNotice
           tone="warning"
@@ -362,9 +443,29 @@ export function Chat() {
     </>
   )
 
-  const handleSend = (text: string) => {
+  // Refaire la dernière réponse, avec le modèle choisi maintenant : c'est aussi la façon de
+  // comparer deux modèles sur la même question, sans quitter la conversation.
+  const lastQuestion = messages.findLast((message) => message.role === "user")
+  // Le dernier message résumé : la séparation « compacted » vient juste après.
+  const compactedIndex = summary
+    ? messages.findIndex((message) => (message.serverId ?? message.id) === summary.until)
+    : -1
+  const handleRegenerate = () => {
+    if (!model || !lastQuestion) return
+    void send(lastQuestion.content, model, { projectId, agent: agentOn, regenerate: true })
+  }
+
+  const handleSend = async (text: string) => {
     if (!model) return
-    void send(text, model, { projectId, agent: agentOn, attachments: attachments.ready })
+    // Les commandes de Claude Code : /compact résume, /clear repart d'une conversation vide.
+    if (text === "/compact") return void runCompact()
+    if (text === "/clear") return newChat(projectId)
+    const ready = attachments.ready
+    // Presque pleine : on compacte d'abord, sinon Ollama tronquerait le début en silence.
+    if (usage && usage.ratio >= AUTO_COMPACT_RATIO && conversations.status !== "error") {
+      await runCompact()
+    }
+    void send(text, model, { projectId, agent: agentOn, attachments: ready })
     attachments.clear()
     setLargeFolder(false)
   }
@@ -414,18 +515,12 @@ export function Chat() {
           </div>
         )}
 
-        <header className="flex items-center gap-3 border-b px-4 py-2.5">
+        <header className="flex h-12 items-center gap-3 border-b px-4">
           <AppNav compact className="md:hidden" />
-          {project && <ProjectBadge project={project} />}
+          <h1 className="min-w-0 truncate text-sm font-medium">
+            {title ?? (project ? project.name : "New chat")}
+          </h1>
           <div className="ml-auto flex items-center gap-2">
-            <ModelPicker
-              models={models.models}
-              providers={models.providers}
-              value={model ? modelKey(model) : null}
-              onChange={pickModel}
-              loading={models.status === "loading"}
-              disabled={streaming}
-            />
             <Button
               variant="ghost"
               size="icon"
@@ -457,14 +552,39 @@ export function Chat() {
               />
             ) : (
               messages.map((message, index) => (
-                <Message
-                  key={message.id}
-                  message={message}
-                  streaming={streaming && index === messages.length - 1}
-                  onApprove={approve}
-                  onRate={rate}
-                  onAddToBench={(prompt) => setBenchDraft({ prompt })}
-                />
+                <Fragment key={message.id}>
+                  <div className={cn(index <= compactedIndex && "opacity-55")}>
+                    <Message
+                      message={message}
+                      streaming={streaming && index === messages.length - 1}
+                      onApprove={approve}
+                      onRate={rate}
+                      onAddToBench={(prompt) => setBenchDraft({ prompt })}
+                      actions={
+                        message.role === "assistant" && (
+                          <>
+                            {pendingWrites(message) > 0 && message.serverId && (
+                              <UndoButton
+                                count={pendingWrites(message)}
+                                onClick={() => void handleRevert(index)}
+                              />
+                            )}
+                            {index === messages.length - 1 && model && lastQuestion && (
+                              <RetryButton
+                                current={message.model?.id}
+                                next={model.id}
+                                onClick={handleRegenerate}
+                              />
+                            )}
+                          </>
+                        )
+                      }
+                    />
+                  </div>
+                  {index === compactedIndex && summary && (
+                    <CompactedDivider summary={summary.text} />
+                  )}
+                </Fragment>
               ))
             )}
           </div>
@@ -484,7 +604,7 @@ export function Chat() {
           )}
         </main>
 
-        <footer className="mx-auto w-full max-w-3xl px-4 pb-4">
+        <footer className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 px-4 pb-3">
           <Composer
             onSend={handleSend}
             onDraftChange={setDraft}
@@ -501,22 +621,40 @@ export function Chat() {
               ) : undefined
             }
             toolbar={
-              project && (
-                <button
-                  type="button"
-                  aria-pressed={agentOn}
-                  disabled={!canUseAgent}
-                  onClick={() => setAgent((value) => !value)}
-                  title={agentHint}
-                  className={cn(
-                    "flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50",
-                    agentOn && "border-primary bg-primary/15 text-primary hover:bg-primary/20",
-                  )}
-                >
-                  <Wrench className="size-3.5" />
-                  Agent
-                </button>
-              )
+              <>
+                <ModelPicker
+                  models={models.models}
+                  providers={models.providers}
+                  value={model ? modelKey(model) : null}
+                  onChange={pickModel}
+                  loading={models.status === "loading"}
+                  disabled={streaming}
+                  inline
+                />
+                {project && (
+                  <button
+                    type="button"
+                    aria-pressed={agentOn}
+                    disabled={!canUseAgent}
+                    onClick={() => setAgent((value) => !value)}
+                    title={agentHint}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50",
+                      agentOn && "border-primary bg-primary/15 text-primary hover:bg-primary/20",
+                    )}
+                  >
+                    <Wrench className="size-3.5" />
+                    Agent
+                  </button>
+                )}
+                {usage && (
+                  <ContextGauge
+                    usage={usage}
+                    onCompact={runCompact}
+                    disabled={streaming || compacting}
+                  />
+                )}
+              </>
             }
             placeholder={
               agentOn
@@ -526,18 +664,156 @@ export function Chat() {
                   : undefined
             }
           />
+          <StatusLine project={project} />
         </footer>
       </div>
     </div>
   )
 }
 
-/** Le projet de la conversation, comme l'en-tête de Claude Code : dossier, branche, consignes. */
+/** Le cercle de Claude Code qui se remplit : la place prise dans la fenêtre du modèle. */
+function ContextGauge({
+  usage,
+  onCompact,
+  disabled,
+}: {
+  usage: ContextUsage
+  onCompact: () => void
+  disabled: boolean
+}) {
+  const percent = Math.round(usage.ratio * 100)
+  const tone =
+    usage.ratio >= AUTO_COMPACT_RATIO
+      ? "text-destructive"
+      : usage.ratio >= 0.6
+        ? "text-amber-500"
+        : "text-muted-foreground"
+  const radius = 7
+  const circumference = 2 * Math.PI * radius
+  return (
+    <button
+      type="button"
+      onClick={onCompact}
+      disabled={disabled}
+      title={`Context: ${formatTokens(usage.used)} of ${formatTokens(usage.window)} tokens (${percent}%). Click or type /compact to summarize the older messages; done for you above ${AUTO_COMPACT_RATIO * 100}%.`}
+      className={cn(
+        "flex items-center gap-1.5 rounded-full px-2 py-1 font-mono text-xs hover:bg-accent disabled:opacity-50",
+        tone,
+      )}
+    >
+      <svg viewBox="0 0 18 18" className="size-4 -rotate-90" aria-hidden>
+        <circle
+          cx="9"
+          cy="9"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity={0.2}
+          strokeWidth={2.5}
+        />
+        <circle
+          cx="9"
+          cy="9"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.5}
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - usage.ratio)}
+          strokeLinecap="round"
+        />
+      </svg>
+      {percent}%
+    </button>
+  )
+}
+
+/** Où la conversation a été compactée : au-dessus, le modèle ne voit plus que le résumé. */
+function CompactedDivider({ summary }: { summary: string }) {
+  return (
+    <Collapsible className="flex flex-col gap-2">
+      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <span className="h-px flex-1 bg-border" />
+        <CollapsibleTrigger className="group flex items-center gap-1.5 hover:text-foreground">
+          <span className="text-primary">✻</span>
+          Conversation compacted: the model now sees a summary of the messages above
+          <ChevronRight className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+        </CollapsibleTrigger>
+        <span className="h-px flex-1 bg-border" />
+      </div>
+      <CollapsibleContent>
+        <div className="markdown rounded-xl border border-dashed bg-muted/30 px-4 py-3 text-sm">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{summary}</ReactMarkdown>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+/** Les écritures de l'agent encore annulables dans cette réponse. */
+function pendingWrites(message: UIMessage): number {
+  return message.changes ?? writes(message.steps)
+}
+
+/** Remettre les fichiers comme avant cette réponse : le point de restauration de Claude Code. */
+function UndoButton({ count, onClick }: { count: number; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`Undo the ${count} file ${count === 1 ? "change" : "changes"} of this answer`}
+      className="flex items-center gap-1 rounded px-1 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+    >
+      <Undo2 className="size-3.5" />
+      <span>Undo changes</span>
+    </button>
+  )
+}
+
+/** Refaire la réponse ; avec un autre modèle si on en a choisi un autre entre-temps. */
+function RetryButton({
+  current,
+  next,
+  onClick,
+}: {
+  current?: string
+  next: string
+  onClick: () => void
+}) {
+  const other = current !== undefined && current !== next
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`Answer again with ${next}${other ? "" : ". Pick another model below to switch."}`}
+      className="flex items-center gap-1 rounded px-1 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+    >
+      <RotateCw className="size-3.5" />
+      {other && <span className="font-mono">Retry with {next}</span>}
+    </button>
+  )
+}
+
+/**
+ * Sous la zone de saisie, comme la ligne d'état de Claude Code : le dossier, la branche et les
+ * consignes du projet, puis les raccourcis.
+ */
+function StatusLine({ project }: { project: Project | null }) {
+  return (
+    <div className="flex min-w-0 items-center gap-3 px-2 text-xs text-muted-foreground">
+      {project && <ProjectBadge project={project} />}
+      <span className="ml-auto hidden shrink-0 font-mono sm:inline">
+        ⏎ send · ⇧⏎ new line · esc interrupt
+      </span>
+    </div>
+  )
+}
+
 function ProjectBadge({ project }: { project: Project }) {
   return (
-    <div className="flex min-w-0 items-center gap-3 text-sm">
-      <span className="flex min-w-0 items-center gap-1.5 font-medium" title={project.path}>
-        <Folder className="size-4 shrink-0 text-primary" />
+    <div className="flex min-w-0 items-center gap-3">
+      <span className="flex min-w-0 items-center gap-1.5 text-foreground/80" title={project.path}>
+        <Folder className="size-3.5 shrink-0 text-primary" />
         <span className="truncate">{project.name}</span>
       </span>
       {project.git_branch && (

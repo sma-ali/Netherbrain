@@ -93,6 +93,13 @@ alors sans demander, et l'en-tête de la conversation affiche le nombre de dossi
 personnel entier, un dossier de secrets (`~/.ssh`…) ou un sous-dossier du projet ne peuvent
 pas être liés. Délier un dossier ne le touche jamais.
 
+**Annuler** : sous une réponse qui a écrit des fichiers, « Undo changes » remet chacun comme
+il était avant cette réponse, et défait aussi les réponses suivantes, de la plus récente à la
+plus ancienne (le retour en arrière des checkpoints de Claude Code). Le contenu d'avant et
+d'après de chaque `write_file` et `edit_file` est gardé pour cela (jusqu'à 2 millions de
+caractères par écriture). Un fichier modifié depuis, par vous ou une commande, n'est jamais
+écrasé : il est signalé et laissé tel quel. Les commandes lancées par l'agent ne se défont pas.
+
 Avant d'autoriser une écriture, on voit **exactement ce qui va changer** : un diff façon
 `git diff`, lignes retirées en rouge, ajoutées en vert, numérotées, avec 3 lignes de contexte.
 Il est calculé sans rien écrire (`difflib`), puis gardé dans l'historique : on peut revoir
@@ -162,6 +169,17 @@ Ollama charge par défaut les modèles avec **4096 tokens** de contexte, bien tr
 l'agent lit un fichier : la conversation serait tronquée en silence. Netherbrain discute donc
 avec Ollama par son **API native** (`/api/chat`), la seule qui accepte l'option `num_ctx`, et
 demande 16384 tokens (`NETHERBRAIN_OLLAMA_CONTEXT_LENGTH`, au prix d'un peu de VRAM).
+
+Une **jauge** dans la zone de saisie montre la place prise dans cette fenêtre : le prompt et la
+réponse du dernier échange, mesurés par le fournisseur. Elle passe à l'orange à 60 %, au rouge
+à 80 %. Quand elle atteint 80 %, la conversation est **compactée** avant d'envoyer le message
+suivant, comme dans Claude Code : le modèle résume les anciens messages (but, décisions,
+fichiers touchés, prochaines étapes), et ne reçoit plus ensuite que ce résumé et le dernier
+échange. Rien n'est effacé : les messages résumés restent affichés, grisés, au-dessus d'une
+séparation qui déplie le résumé. On peut aussi compacter à la main, d'un clic sur la jauge ou
+en tapant `/compact` ; `/clear` ouvre une conversation vide. En mode agent, le contexte se
+remplit surtout pendant une même tâche (fichiers lus) : le compactage n'agit qu'entre deux
+messages.
 
 ## Joindre des fichiers au chat
 
@@ -241,7 +259,10 @@ métriques de chaque modèle.
 - **Dictée au micro** : le bouton micro de la zone de saisie enregistre, puis la voix est
   transcrite **sur la machine** par [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
   sur le processeur pour laisser la VRAM aux modèles de langage. Le texte s'ajoute à ce qui est
-  déjà saisi, sans être envoyé : on peut le relire. Échap annule une dictée. Le modèle
+  déjà saisi, sans être envoyé : on peut le relire. Échap annule une dictée. Pendant qu'on
+  parle, un **aperçu** montre ce que Whisper comprend, rafraîchi toutes les 2 secondes : un
+  passage plus rapide et moins précis, sur les 30 dernières secondes, remplacé par le texte
+  final à l'arrêt. Un aperçu qui tomberait pendant une autre transcription est sauté. Le modèle
   (`NETHERBRAIN_WHISPER_MODEL`, `small` par défaut, environ 3 s pour 10 s de voix) est
   téléchargé une fois depuis Hugging Face, puis plus rien ne sort de la machine. C'est une
   dépendance facultative (~440 Mo), incluse dans l'image Docker : hors Docker,
@@ -251,7 +272,17 @@ métriques de chaque modèle.
   `NETHERBRAIN_WHISPER_MAX_BYTES`, 10 Mo), la durée étant mesurée après décodage.
 - **Défilement libre** : pendant qu'une réponse s'écrit, remonter (molette, barre, clavier)
   décroche aussitôt la vue ; « Follow the answer » la recolle, comme redescendre tout en bas.
-- **Échap**, où que soit le focus dans la zone de saisie, arrête la réponse en cours. Chaque message et chaque réponse se copient d'un clic.
+- **Une réponse lisible comme dans Claude Code** : texte et appels d'outils s'intercalent dans
+  l'ordre où ils sont venus, chaque outil sur une ligne (`Read (src/api.ts)`) avec une puce
+  d'état et son résultat en retrait, à déplier. Pendant la réponse, une ligne d'activité dit ce
+  que fait le modèle (chargement, réflexion, outil, écriture, attente de votre accord), depuis
+  combien de temps et combien de tokens sont arrivés. Le modèle se choisit dans la zone de
+  saisie ; dessous, le dossier du projet, sa branche et les raccourcis.
+- **Refaire une réponse** : sous la dernière, ↻ la refait avec le modèle choisi dans la zone
+  de saisie. Choisir un autre modèle d'abord (« Retry with qwen3.5:9b ») compare deux modèles
+  sur la même question sans quitter la conversation ; l'ancienne réponse est remplacée. Le
+  modèle peut aussi changer d'un message à l'autre : tout l'historique repart à chaque fois.
+- **Échap**, où que soit le focus (hors fenêtre ouverte), arrête la réponse en cours. Chaque message et chaque réponse se copient d'un clic.
 - L'agent lance lui-même les vérifications que nomment les consignes du projet (tests, lint)
   après avoir modifié du code, et dit lesquelles il a lancées.
 

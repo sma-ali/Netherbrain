@@ -66,6 +66,10 @@ class OllamaProvider(OpenAICompatibleProvider):
                 return self._context_overrides[name]
         return self._context_length
 
+    def context_window(self, model: str) -> int | None:
+        """La fenêtre demandée à Ollama pour ce modèle : celle qu'il aura vraiment."""
+        return self._num_ctx(model) or None
+
     async def describe_models(self) -> list[ModelCard]:
         try:
             async with httpx.AsyncClient(timeout=10, transport=self._transport) as client:

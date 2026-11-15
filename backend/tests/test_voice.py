@@ -6,20 +6,26 @@ from netherbrain.api.voice import get_transcriber
 from netherbrain.main import app
 from netherbrain.voice import (
     RecordingTooLongError,
+    TranscriberBusyError,
     Transcript,
     UnreadableRecordingError,
     VoiceModelError,
     VoiceUnavailableError,
+    WhisperTranscriber,
 )
 
 
 class FakeTranscriber:
     def __init__(self, error: Exception | None = None) -> None:
         self.received: list[tuple[bytes, str | None]] = []
+        self.drafts: list[bool] = []
         self.error = error
 
-    def transcribe(self, audio: bytes, language: str | None = None) -> Transcript:
+    def transcribe(
+        self, audio: bytes, language: str | None = None, draft: bool = False
+    ) -> Transcript:
         self.received.append((audio, language))
+        self.drafts.append(draft)
         if self.error:
             raise self.error
         return Transcript(text="Ajoute un test.", language="fr", duration_s=1.5)
@@ -87,3 +93,35 @@ def test_the_status_names_the_model(client):
     body = client.get("/api/voice").json()
     assert body["model"] == "small"
     assert isinstance(body["available"], bool)
+
+
+# --- L'aperçu pendant qu'on parle ---
+
+
+def test_a_draft_is_asked_for_explicitly(client, transcriber):
+    fake = transcriber(FakeTranscriber())
+
+    client.post(
+        "/api/voice/transcribe",
+        files={"audio": ("dictee.webm", b"partial", "audio/webm")},
+        data={"draft": "true"},
+    )
+    send(client)
+
+    assert fake.drafts == [True, False]
+
+
+def test_a_draft_during_another_transcription_is_skipped(client, transcriber):
+    transcriber(FakeTranscriber(TranscriberBusyError("busy")))
+    assert send(client).status_code == 409
+
+
+def test_a_draft_never_waits_for_the_lock():
+    whisper = WhisperTranscriber("small", "cpu", "int8")
+    whisper._lock.acquire()
+    try:
+        # Sans attente : l'aperçu est refusé aussitôt, sans même charger le modèle.
+        with pytest.raises(TranscriberBusyError):
+            whisper.transcribe(b"audio", draft=True)
+    finally:
+        whisper._lock.release()
