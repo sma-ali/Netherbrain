@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  ArrowDown,
   BrainCircuit,
   Folder,
   FolderSymlink,
@@ -11,7 +12,7 @@ import {
   Wrench,
 } from "lucide-react"
 import { usePathname, useSearchParams } from "next/navigation"
-import { useEffect, useEffectEvent, useRef, useState, type DragEvent } from "react"
+import { useEffect, useEffectEvent, useState, type DragEvent } from "react"
 
 import { AddProjectDialog } from "@/components/add-project-dialog"
 import { ProjectFoldersDialog } from "@/components/project-folders-dialog"
@@ -28,6 +29,7 @@ import { useAttachments } from "@/hooks/use-attachments"
 import { useChat } from "@/hooks/use-chat"
 import { useModelCheck } from "@/hooks/use-model-check"
 import { useModelMemory } from "@/hooks/use-model-memory"
+import { useStickToBottom } from "@/hooks/use-stick-to-bottom"
 import { useModels } from "@/hooks/use-models"
 import { useSavedList } from "@/hooks/use-saved-list"
 import {
@@ -115,19 +117,14 @@ export function Chat() {
     if (picked) remember(rememberPick(memory, picked, agentContext))
   }
 
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const stickToBottom = useRef(true)
-
   // Suit la réponse pendant qu'elle s'affiche, sauf si l'utilisateur est remonté pour lire.
-  useEffect(() => {
-    const el = scrollRef.current
-    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
-  }, [messages])
-
-  const handleScroll = () => {
-    const el = scrollRef.current
-    if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-  }
+  const {
+    ref: scrollRef,
+    onScroll,
+    onWheel,
+    atBottom,
+    jumpToBottom,
+  } = useStickToBottom(messages, messages.length === 0)
 
   // Change l'adresse sans recharger la page : Next.js synchronise usePathname avec l'historique
   // du navigateur, et les boutons précédent / suivant fonctionnent.
@@ -441,7 +438,12 @@ export function Chat() {
           </div>
         </header>
 
-        <main ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto">
+        <main
+          ref={scrollRef}
+          onScroll={onScroll}
+          onWheel={onWheel}
+          className="flex-1 overflow-y-auto"
+        >
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6">
             {messages.length === 0 ? (
               <EmptyState
@@ -466,6 +468,20 @@ export function Chat() {
               ))
             )}
           </div>
+          {!atBottom && messages.length > 0 && (
+            <div className="pointer-events-none sticky bottom-3 flex justify-center">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="pointer-events-auto shadow-md"
+                onClick={jumpToBottom}
+              >
+                <ArrowDown />
+                {streaming ? "Follow the answer" : "Jump to latest"}
+              </Button>
+            </div>
+          )}
         </main>
 
         <footer className="mx-auto w-full max-w-3xl px-4 pb-4">
