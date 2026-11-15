@@ -28,13 +28,55 @@ export function AddProjectDialog({ open, onOpenChange, onCreated }: AddProjectDi
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         {/* La fenêtre est démontée à la fermeture : on repart de la racine à chaque ouverture. */}
-        <FolderBrowser onCreated={onCreated} />
+        <FolderPicker
+          title="Add a project"
+          description="Pick any folder of your home folder. Its conversations will know the project and follow its AGENTS.md or CLAUDE.md."
+          withName
+          allowRoot
+          trustItems={(name) => [
+            `In “${name}”, the agent reads and searches files without asking.`,
+            "Writing a file, running a command or committing always asks you first.",
+            "Any other folder of yours asks you first, once or for the whole conversation.",
+            "Secret files (.env, ~/.ssh, ~/.config/cles) ask every time.",
+          ]}
+          verb="Add"
+          confirmLabel="Trust and add"
+          onConfirm={async (path, name) => onCreated(await createProject(path, name))}
+        />
       </DialogContent>
     </Dialog>
   )
 }
 
-function FolderBrowser({ onCreated }: { onCreated: (project: Project) => void }) {
+interface FolderPickerProps {
+  title: string
+  description: string
+  /** Un champ pour nommer ce qu'on crée (le nom du dossier par défaut). */
+  withName?: boolean
+  /** Le dossier personnel lui-même peut être choisi (un projet, pas un dossier lié). */
+  allowRoot?: boolean
+  /** Ce que l'agent pourra faire dans le dossier, rappelé avant de l'approuver. */
+  trustItems: (name: string) => string[]
+  /** Le verbe du bouton qui choisit le dossier : « Add “heretic” », « Link “heretic” ». */
+  verb: string
+  confirmLabel: string
+  onConfirm: (path: string, name: string) => Promise<void>
+  /** Un retour en arrière depuis le navigateur lui-même, s'il s'ouvre depuis un autre écran. */
+  onCancel?: () => void
+}
+
+/** Choisir un dossier de votre dossier personnel, puis l'approuver, comme dans Claude Code. */
+export function FolderPicker({
+  title,
+  description,
+  withName = false,
+  allowRoot = false,
+  trustItems,
+  verb,
+  confirmLabel,
+  onConfirm,
+  onCancel,
+}: FolderPickerProps) {
   // Le dossier ouvert, relatif au dossier atteignable ("" : votre dossier personnel).
   const [path, setPath] = useState("")
   const [listing, setListing] = useState<DirectoryListing | null>(null)
@@ -58,7 +100,8 @@ function FolderBrowser({ onCreated }: { onCreated: (project: Project) => void })
 
   // État dérivé : on charge tant que la liste affichée n'est pas celle du dossier demandé.
   const loading = listError === null && listing?.path !== path
-  const folderName = path ? basename(path) : ""
+  const folderName = path ? basename(path) : allowRoot && listing ? basename(listing.root) : ""
+  const canPick = (path !== "" || allowRoot) && !loading
 
   const navigate = (next: string) => {
     setPath(next)
@@ -72,7 +115,7 @@ function FolderBrowser({ onCreated }: { onCreated: (project: Project) => void })
     setCreating(true)
     setCreateError(null)
     try {
-      onCreated(await createProject(path, name.trim()))
+      await onConfirm(path, name.trim())
     } catch (error) {
       setCreateError(errorText(error))
       setCreating(false)
@@ -83,7 +126,8 @@ function FolderBrowser({ onCreated }: { onCreated: (project: Project) => void })
     return (
       <TrustStep
         folder={path ? `${listing.root.replace(/\/$/, "")}/${path}` : listing.root}
-        name={name.trim() || folderName}
+        items={trustItems(name.trim() || folderName)}
+        confirmLabel={confirmLabel}
         creating={creating}
         error={createError}
         onBack={() => setConfirming(false)}
@@ -95,11 +139,8 @@ function FolderBrowser({ onCreated }: { onCreated: (project: Project) => void })
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Add a project</DialogTitle>
-        <DialogDescription>
-          Pick any folder of your home folder. Its conversations will know the project and follow
-          its AGENTS.md or CLAUDE.md.
-        </DialogDescription>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
 
       <nav
@@ -154,21 +195,28 @@ function FolderBrowser({ onCreated }: { onCreated: (project: Project) => void })
         )}
       </div>
 
-      <label className="flex flex-col gap-1.5">
-        Project name
-        <Input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder={folderName || "Open a folder first"}
-          disabled={!path}
-          maxLength={200}
-        />
-      </label>
+      {withName && (
+        <label className="flex flex-col gap-1.5">
+          Project name
+          <Input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder={folderName || "Open a folder first"}
+            disabled={!folderName}
+            maxLength={200}
+          />
+        </label>
+      )}
       {createError && <p className="text-destructive">{createError}</p>}
 
       <DialogFooter>
-        <Button onClick={() => setConfirming(true)} disabled={!path || loading}>
-          {folderName ? `Add “${folderName}”` : "Open a folder"}
+        {onCancel && (
+          <Button variant="ghost" onClick={onCancel}>
+            Back
+          </Button>
+        )}
+        <Button onClick={() => setConfirming(true)} disabled={!canPick}>
+          {folderName ? `${verb} “${folderName}”` : "Open a folder"}
         </Button>
       </DialogFooter>
     </>
@@ -178,14 +226,16 @@ function FolderBrowser({ onCreated }: { onCreated: (project: Project) => void })
 /** Approuver le dossier : ce que l'agent pourra y faire seul, et ce qu'il vous demandera. */
 function TrustStep({
   folder,
-  name,
+  items,
+  confirmLabel,
   creating,
   error,
   onBack,
   onTrust,
 }: {
   folder: string
-  name: string
+  items: string[]
+  confirmLabel: string
   creating: boolean
   error: string | null
   onBack: () => void
@@ -202,10 +252,9 @@ function TrustStep({
       </DialogHeader>
 
       <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm">
-        <li>In “{name}”, the agent reads and searches files without asking.</li>
-        <li>Writing a file, running a command or committing always asks you first.</li>
-        <li>Any other folder of yours asks you first, once or for the whole conversation.</li>
-        <li>Secret files (.env, ~/.ssh, ~/.config/cles) ask every time.</li>
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
       </ul>
       {error && <p className="text-destructive">{error}</p>}
 
@@ -215,7 +264,7 @@ function TrustStep({
         </Button>
         <Button onClick={onTrust} disabled={creating}>
           {creating && <Loader2 className="animate-spin" />}
-          Trust and add
+          {confirmLabel}
         </Button>
       </DialogFooter>
     </>

@@ -95,6 +95,8 @@ npm run build                # build de production + vérification des types
 | POST    | `/api/projects` | Crée un projet à partir d'un dossier (`{path, name}`)   |
 | GET     | `/api/projects/{id}` | Un projet                                          |
 | DELETE  | `/api/projects/{id}` | Oublie un projet (ses conversations et son dossier restent) |
+| POST    | `/api/projects/{id}/folders` | Lie un dossier au projet (`{path}`), ouvert à l'agent dans toutes ses conversations |
+| DELETE  | `/api/projects/{id}/folders?path=` | Délie un dossier (le dossier n'est pas touché) |
 | GET     | `/api/workspace/directories?path=` | Sous-dossiers du dossier personnel, pour choisir un projet |
 | GET     | `/api/catalog` | Fiches des modèles (taille, contexte, capacités) et mesures réelles |
 | POST    | `/api/advisor/recommend` | Recommande des modèles pour une demande (`{query}`), avec leurs raisons |
@@ -105,8 +107,21 @@ npm run build                # build de production + vérification des types
 | GET     | `/api/comparisons/{id}` | Une comparaison et les réponses de chaque modèle   |
 | DELETE  | `/api/comparisons/{id}` | Supprime une comparaison                           |
 | POST    | `/api/comparisons/{id}/results/{result_id}/run` | Streame et enregistre la réponse d'un modèle |
+| PUT     | `/api/conversations/{id}/messages/{message_id}/rating` | Votre avis sur une réponse (`{rating: 1 \| -1 \| null, reason}`) |
+| GET     | `/api/quality/models` | Avis, notes par tâche et fiabilité de l'agent, par modèle |
+| POST    | `/api/comparisons/{id}/judge` | Fait noter les réponses par un modèle juge (`{provider, model}`) |
+| GET     | `/api/voice` | La dictée est-elle disponible, avec quel modèle Whisper |
+| POST    | `/api/voice/transcribe` | Transcrit un enregistrement (`audio`, `language` facultatif) |
+| GET     | `/api/bench` | Questions du banc et derniers passages, avec leurs résultats |
+| POST    | `/api/bench/cases` | Ajoute une question (`{prompt, check_kind, check_value, reference}`) |
+| PUT / DELETE | `/api/bench/cases/{id}` | Modifie ou supprime une question |
+| POST    | `/api/bench/runs` | Lance un passage (`{provider, model, judge_provider, judge_model, label}`) |
+| POST    | `/api/bench/runs/{id}/stop` | Arrête le passage après la question en cours |
+| DELETE  | `/api/bench/runs/{id}` | Supprime un passage |
+| POST    | `/api/advisor/check` | Garde-fou : le modèle choisi convient-il à ce message (`{provider, model, content, agent, images}`) |
 
-Les deux routes de streaming émettent des événements `reasoning` et `token`, puis un événement
+Les deux routes de streaming émettent d'abord un événement `start` (le `message_id` sous lequel
+la réponse sera enregistrée), puis des événements `reasoning` et `token`, puis un événement
 final `done` portant les métriques (`ttft_ms`, `total_ms`, `tokens_per_second`...) ou un
 événement `error`. En mode agent s'y ajoutent `tool_call`, `tool_request` (le stream attend
 alors votre autorisation, envoyée par une autre requête) et `tool_result`.

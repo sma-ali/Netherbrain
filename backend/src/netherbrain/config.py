@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     # Fenêtre de contexte demandée à Ollama (0 : sa valeur par défaut, 4096 tokens, trop
     # courte pour l'agent). Plus elle est grande, plus le modèle occupe de VRAM.
     ollama_context_length: int = 16384
+    # Exceptions par modèle, en JSON : {"gemma4-31b-heretic-xxs": 8192}. Pour un gros modèle
+    # qui tient tout juste en VRAM : quelques % de poids renvoyés au CPU divisent sa vitesse
+    # par trois, un contexte plus court le garde entier sur le GPU.
+    ollama_context_overrides: dict[str, int] = {}
 
     # Fournisseurs distants : activés seulement si leur clé d'API est renseignée.
     # SecretStr garde les clés hors des logs, des tracebacks et de repr().
@@ -62,6 +66,10 @@ class Settings(BaseSettings):
     # Le modèle qui lit la demande, « fournisseur/modèle » ; vide : un modèle local choisi seul.
     advisor_model: str | None = None
     advisor_timeout: float = 60
+    # Le temps laissé au juge pour lire et noter les réponses (un modèle local peut réfléchir).
+    judge_timeout: float = 600
+    # Le temps laissé à un modèle pour répondre à une question du banc.
+    bench_answer_timeout: float = 600
     # La VRAM de la carte graphique, pour savoir quels modèles locaux y tiennent.
     gpu_vram_gb: float = 16
 
@@ -85,6 +93,18 @@ class Settings(BaseSettings):
     agent_approval_timeout: float = 300.0
     # False : l'agent ne peut que lire et modifier des fichiers, sans lancer de commande.
     agent_allow_commands: bool = True
+
+    # --- Dictée au micro (dépendance facultative « voice ») ---
+    # Le modèle Whisper : tiny, base, small, medium, large-v3-turbo… Plus gros, plus juste et
+    # plus lent. Téléchargé une fois depuis Hugging Face, puis tout reste sur la machine.
+    whisper_model: str = "small"
+    # Sur le processeur par défaut : la VRAM reste aux modèles de langage.
+    whisper_device: str = "cpu"
+    whisper_compute_type: str = "int8"
+    # Au-delà, l'enregistrement est refusé (un oubli de micro ouvert, par exemple). La durée
+    # compte plus que la taille : quelques Mo d'audio compressé peuvent faire des heures.
+    whisper_max_bytes: int = 10_000_000
+    whisper_max_seconds: float = 300
 
     cors_origins: list[str] = ["http://localhost:3000"]
 

@@ -15,13 +15,13 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    uv sync --locked --no-install-project --no-dev
+    uv sync --locked --no-install-project --no-dev --extra voice
 
 # Puis l'application elle-même, installée comme un paquet classique (non éditable).
 COPY pyproject.toml uv.lock ./
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-editable
+    uv sync --locked --no-dev --no-editable --extra voice
 
 # --- Étape d'exécution : juste Python et l'environnement virtuel, sans uv ni sources ---
 FROM python:3.14-slim
@@ -33,6 +33,9 @@ RUN apt-get update \
 
 # Ne jamais tourner en root dans le conteneur.
 RUN useradd --create-home --uid 1000 netherbrain
+# Le cache des modèles Whisper (dictée) : créé ici pour que le volume monté dessus appartienne
+# à l'utilisateur de l'API, et non à root.
+RUN install -d -o netherbrain -g netherbrain /home/netherbrain/.cache/huggingface
 WORKDIR /app
 COPY --from=builder --chown=netherbrain:netherbrain /app/.venv /app/.venv
 

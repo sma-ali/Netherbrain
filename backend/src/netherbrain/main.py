@@ -10,12 +10,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from netherbrain.api import (
     advisor,
     attachments,
+    bench,
     catalog,
     chat,
     comparisons,
     conversations,
     health,
     projects,
+    quality,
+    voice,
     workspace,
 )
 from netherbrain.api.deps import get_engine
@@ -62,6 +65,9 @@ def create_app() -> FastAPI:
     app.include_router(advisor.router)
     app.include_router(projects.router)
     app.include_router(workspace.router)
+    app.include_router(quality.router)
+    app.include_router(bench.router)
+    app.include_router(voice.router)
     return app
 
 

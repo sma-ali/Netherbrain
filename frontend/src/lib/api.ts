@@ -96,6 +96,8 @@ export interface AgentStep {
 export type ToolDecision = "once" | "always" | "deny" | "answer"
 
 export type ChatEvent =
+  // L'identifiant sous lequel la réponse sera enregistrée : de quoi la noter tout de suite.
+  | { type: "start"; messageId: string }
   | { type: "sources"; sources: Source[]; warning: string | null }
   | { type: "reasoning"; content: string }
   | { type: "token"; content: string }
@@ -181,9 +183,70 @@ export interface StoredMessage {
   sources: Source[] | null
   // Les outils utilisés par l'agent pour produire cette réponse.
   steps: AgentStep[] | null
+  // Le type de tâche de la question, et votre avis sur la réponse.
+  task?: string | null
+  rating?: Rating | null
+  rating_reason?: RatingReason | null
   // Les fichiers joints à ce message (messages de l'utilisateur).
   attachments: AttachmentInfo[]
   created_at: string
+}
+
+export type Rating = 1 | -1
+export type RatingReason = "wrong" | "slow" | "off_topic" | "made_up" | "incomplete"
+
+/** Votre avis sur une réponse ; `rating` à null le retire. */
+export async function rateMessage(
+  conversationId: string,
+  messageId: string,
+  rating: Rating | null,
+  reason: RatingReason | null = null,
+): Promise<StoredMessage> {
+  const response = await request(
+    `/api/conversations/${conversationId}/messages/${messageId}/rating`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rating, reason }),
+    },
+  )
+  return response.json()
+}
+
+// --- Qualité mesurée ---
+
+export interface TaskQuality {
+  answers: number
+  up: number
+  down: number
+  judged: number
+  judge_avg: number | null
+  score: number | null
+}
+
+export interface AgentQuality {
+  runs: number
+  failed_runs: number
+  tool_calls: number
+  tool_errors: number
+  tool_denied: number
+}
+
+export interface ModelQuality {
+  provider: string
+  model: string
+  answers: number
+  rated_up: number
+  rated_down: number
+  reasons: Partial<Record<RatingReason, number>>
+  tasks: Record<string, TaskQuality>
+  agent: AgentQuality | null
+  avg_tokens_per_second: number | null
+}
+
+export async function fetchModelsQuality(signal?: AbortSignal): Promise<ModelQuality[]> {
+  const response = await request("/api/quality/models", { signal })
+  return response.json()
 }
 
 export interface ConversationDetail extends ConversationSummary {
@@ -204,6 +267,19 @@ export interface ComparisonResultData {
   reasoning: string | null
   metrics: ChatMetrics | null
   error: string | null
+  // La note du juge (de 1 à 10) et ce qu'il en dit.
+  judge_score?: number | null
+  judge_notes?: { strengths: string; weaknesses: string } | null
+}
+
+export interface Judgement {
+  provider: string
+  model: string
+  best_position: number | null
+  summary: string
+  // Le juge était l'un des modèles comparés : il a pu se favoriser.
+  self_judged: boolean
+  judged_at: string
 }
 
 export interface ComparisonSummary {
@@ -216,8 +292,20 @@ export interface ComparisonSummary {
 export interface ComparisonDetail {
   id: string
   prompt: string
+  task?: string | null
+  judgement?: Judgement | null
   created_at: string
   results: ComparisonResultData[]
+}
+
+/** Fait noter les réponses d'une comparaison terminée par un modèle juge. */
+export async function judgeComparison(id: string, judge: ModelInfo): Promise<ComparisonDetail> {
+  const response = await request(`/api/comparisons/${id}/judge`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider: judge.provider, model: judge.id }),
+  })
+  return response.json()
 }
 
 // --- Fichiers joints ---
@@ -246,7 +334,7 @@ export interface AttachmentInfo {
 export interface Project {
   id: string
   name: string
-  // Relatif au dossier de travail du serveur.
+  // Le chemin absolu du dossier.
   path: string
   created_at: string
   // false si le dossier a disparu depuis (déplacé, renommé, supprimé).
@@ -254,6 +342,14 @@ export interface Project {
   git_branch: string | null
   // Le fichier de consignes transmis au modèle (AGENTS.md ou CLAUDE.md), s'il y en a un.
   instructions_file: string | null
+  // Les dossiers liés : l'agent les lit sans demander dans toutes les conversations du projet.
+  linked_folders: LinkedFolder[]
+}
+
+export interface LinkedFolder {
+  // Absolu.
+  path: string
+  available: boolean
 }
 
 export interface FolderInfo {
@@ -433,7 +529,9 @@ export const attachmentUrl = (conversationId: string, id: string) =>
   `${API_URL}/api/conversations/${conversationId}/attachments/${id}/content`
 
 export async function deleteAttachment(conversationId: string, id: string): Promise<void> {
-  await request(`/api/conversations/${conversationId}/attachments/${id}`, { method: "DELETE" })
+  await request(`/api/conversations/${conversationId}/attachments/${id}`, {
+    method: "DELETE",
+  })
 }
 
 // --- Projets ---
@@ -450,6 +548,25 @@ export async function createProject(path: string, name?: string): Promise<Projec
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path, name: name || null }),
+  })
+  return response.json()
+}
+
+/** Lie un dossier au projet (`path` relatif au dossier atteignable). */
+export async function linkFolder(projectId: string, path: string): Promise<Project> {
+  const response = await request(`/api/projects/${projectId}/folders`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  })
+  return response.json()
+}
+
+/** Délie un dossier (`path` absolu, tel que listé) ; le dossier n'est jamais touché. */
+export async function unlinkFolder(projectId: string, path: string): Promise<Project> {
+  const query = new URLSearchParams({ path })
+  const response = await request(`/api/projects/${projectId}/folders?${query}`, {
+    method: "DELETE",
   })
   return response.json()
 }
@@ -526,6 +643,38 @@ export interface Recommendation {
  * Le podium des modèles adaptés à une demande décrite en une phrase.
  * `understand: false` : lecture par mots-clés, instantanée ; sinon un LLM lit la demande.
  */
+export interface ModelSuggestion {
+  provider: string
+  model: string
+  reasons: string[]
+}
+
+export interface ModelCheck {
+  verdict: "ok" | "better" | "blocking"
+  task: AdvisorTask
+  message: string | null
+  suggestion: ModelSuggestion | null
+}
+
+/** Le garde-fou du chat : le modèle choisi convient-il à ce message ? Sans LLM, donc rapide. */
+export async function checkModel(
+  model: ModelInfo,
+  content: string,
+  {
+    agent = false,
+    images = false,
+    signal,
+  }: { agent?: boolean; images?: boolean; signal?: AbortSignal },
+): Promise<ModelCheck> {
+  const response = await request("/api/advisor/check", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider: model.provider, model: model.id, content, agent, images }),
+    signal,
+  })
+  return response.json()
+}
+
 export async function recommendModels(
   query: string,
   { understand = true, signal }: { understand?: boolean; signal?: AbortSignal } = {},
@@ -546,7 +695,9 @@ export async function fetchBenchmarksStatus(signal?: AbortSignal): Promise<Bench
 
 /** Met à jour les benchmarks en ligne tout de suite. */
 export async function syncBenchmarks(): Promise<BenchmarksStatus> {
-  const response = await request("/api/advisor/benchmarks/sync", { method: "POST" })
+  const response = await request("/api/advisor/benchmarks/sync", {
+    method: "POST",
+  })
   return response.json()
 }
 
@@ -600,6 +751,8 @@ async function* readEvents(response: Response): AsyncGenerator<ChatEvent> {
 function toChatEvent({ event, data }: SSEMessage): ChatEvent | null {
   const payload = JSON.parse(data)
   switch (event) {
+    case "start":
+      return { type: "start", messageId: payload.message_id }
     case "sources":
       return {
         type: "sources",
@@ -642,4 +795,118 @@ async function errorMessage(response: Response): Promise<string> {
     // Pas du JSON : on se rabat sur la ligne de statut.
   }
   return `HTTP ${response.status} ${response.statusText}`
+}
+
+// --- Banc d'essai ---
+
+export type CheckKind = "none" | "contains" | "regex"
+
+export interface BenchCaseInput {
+  prompt: string
+  check_kind: CheckKind
+  check_value: string | null
+  reference: string | null
+}
+
+export interface BenchCase extends BenchCaseInput {
+  id: string
+  task: string | null
+  created_at: string
+}
+
+export interface BenchResult {
+  id: string
+  case_id: string
+  content: string
+  metrics: ChatMetrics | null
+  error: string | null
+  passed: boolean | null
+  judge_score: number | null
+  judge_notes: { strengths: string; weaknesses: string } | null
+}
+
+export interface BenchRun {
+  id: string
+  provider: string
+  model: string
+  judge_provider: string | null
+  judge_model: string | null
+  label: string | null
+  state: "running" | "done" | "stopped" | "error"
+  error: string | null
+  created_at: string
+  finished_at: string | null
+  results: BenchResult[]
+}
+
+export interface BenchOverview {
+  cases: BenchCase[]
+  runs: BenchRun[]
+}
+
+export async function fetchBench(signal?: AbortSignal): Promise<BenchOverview> {
+  const response = await request("/api/bench", { signal })
+  return response.json()
+}
+
+/** Ajoute une question au banc, ou la modifie quand `id` est donné. */
+export async function saveBenchCase(case_: BenchCaseInput, id?: string): Promise<BenchCase> {
+  const response = await request(id ? `/api/bench/cases/${id}` : "/api/bench/cases", {
+    method: id ? "PUT" : "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(case_),
+  })
+  return response.json()
+}
+
+export async function deleteBenchCase(id: string): Promise<void> {
+  await request(`/api/bench/cases/${id}`, { method: "DELETE" })
+}
+
+export async function startBenchRun(
+  model: ModelInfo,
+  judge: ModelInfo | null,
+  label: string | null,
+): Promise<BenchRun> {
+  const response = await request("/api/bench/runs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider: model.provider,
+      model: model.id,
+      judge_provider: judge?.provider ?? null,
+      judge_model: judge?.id ?? null,
+      label,
+    }),
+  })
+  return response.json()
+}
+
+export async function stopBenchRun(id: string): Promise<void> {
+  await request(`/api/bench/runs/${id}/stop`, { method: "POST" })
+}
+
+export async function deleteBenchRun(id: string): Promise<void> {
+  await request(`/api/bench/runs/${id}`, { method: "DELETE" })
+}
+
+// --- Dictée ---
+
+export interface VoiceStatus {
+  available: boolean
+  model: string
+}
+
+export async function fetchVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus> {
+  const response = await request("/api/voice", { signal })
+  return response.json()
+}
+
+/** Transcrit un enregistrement du micro, sur la machine (Whisper). */
+export async function transcribeAudio(audio: Blob, signal?: AbortSignal): Promise<string> {
+  const form = new FormData()
+  form.append("audio", audio, audio.type.includes("ogg") ? "dictee.ogg" : "dictee.webm")
+  const response = await request("/api/voice/transcribe", { method: "POST", body: form, signal })
+  const body: { text: string } = await response.json()
+  return body.text
 }

@@ -11,6 +11,7 @@ const project = (id: string): Project => ({
   available: true,
   git_branch: null,
   instructions_file: null,
+  linked_folders: [],
 })
 
 const conversation = (id: string, projectId: string | null): ConversationSummary => ({

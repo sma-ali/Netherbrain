@@ -201,7 +201,7 @@ def test_files_waiting_in_the_composer_are_not_used_yet(client, use_providers, u
 
     send(client, conversation_id, "Bonjour")
 
-    assert [m.role for m in provider.received] == ["user"]
+    assert [m.role for m in provider.received] == ["system", "user"]
 
 
 def test_long_files_are_searched_instead_of_sent_whole(client, use_providers, use_embedder):
@@ -344,7 +344,7 @@ def test_images_are_sent_to_a_model_that_can_read_them(client, use_providers, us
 
     assert response.status_code == 200
     # Pas de message système : une image n'a pas de texte à ajouter au contexte.
-    [question] = provider.received
+    _, question = provider.received
     assert question.images == [
         ImageInput(media_type="image/png", data=base64.b64encode(PNG).decode())
     ]
@@ -381,7 +381,7 @@ def test_earlier_images_are_only_mentioned_to_a_model_without_vision(
     response = send(client, conversation_id, "Écris-en un poème", provider="blind")
 
     assert response.status_code == 200
-    first, _, _ = blind.received
+    _, first, _, _ = blind.received
     assert first.images is None
     assert first.content == "Que vois-tu ?\n\n[Image chat.png: not shown to you]"
 
@@ -398,7 +398,7 @@ def test_only_the_most_recent_images_are_sent(client, use_providers, use_embedde
 
     send(client, conversation_id, "Et la seconde", attachment_ids=[after])
 
-    old, _, new = provider.received
+    _, old, _, new = provider.received
     assert old.images is None
     assert "[Image avant.png: not shown to you]" in old.content
     assert [image.media_type for image in new.images] == ["image/jpeg"]

@@ -19,6 +19,10 @@ modifie vos projets uniquement avec votre accord.**
   fouillés par RAG.
 - **Comparer et choisir un modèle** : 2 à 4 modèles côte à côte, un catalogue avec mesures réelles,
   et un conseiller qui recommande le bon modèle pour votre besoin.
+- **Une qualité qui se mesure** : vos 👍/👎, un juge qui note les réponses à l'aveugle, un banc
+  d'essai qui rejoue vos questions, et un garde-fou qui signale un modèle mal choisi.
+- **Le confort du chat** : dictée au micro transcrite sur la machine, défilement libre pendant
+  une longue réponse.
 
 ## Architecture
 
@@ -49,15 +53,15 @@ Puis ouvrir <http://localhost:3000>.
 ## Tests
 
 ```bash
-cd backend && uv run pytest     # 270 tests, sans GPU ni réseau
-cd frontend && npm test         # 48 tests
+cd backend && uv run pytest     # 334 tests, sans GPU ni réseau
+cd frontend && npm test         # 57 tests
 ```
 
 La CI relance lint, tests (sur un vrai PostgreSQL), build et images Docker à chaque push.
 
 ## Documentation
 
-- [Guide d'utilisation](docs/guide.md) : projets, agent, fichiers joints, comparaison, catalogue
+- [Guide d'utilisation](docs/guide.md) : projets, agent, fichiers joints, comparaison, qualité, catalogue
 - [Développement](docs/developpement.md) : lancer sans Docker, clés d'API, tests, référence de l'API
 
 ## Licence

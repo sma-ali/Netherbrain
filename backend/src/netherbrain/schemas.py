@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal, Self
 
+import regex
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -64,6 +65,51 @@ class ModelStats(BaseModel):
     answers: int
     avg_ttft_ms: float | None = None
     avg_tokens_per_second: float | None = None
+
+
+class TaskQuality(BaseModel):
+    """Ce qu'on sait d'un modèle sur un type de tâche, d'après vos avis et le juge."""
+
+    answers: int
+    up: int = 0
+    down: int = 0
+    judged: int = 0
+    judge_avg: float | None = None
+    # De 0 à 1 ; None tant qu'il y a trop peu d'avis pour conclure.
+    score: float | None = None
+
+
+class AgentQuality(BaseModel):
+    """La fiabilité d'un modèle en mode agent, d'après les traces de ses outils."""
+
+    runs: int
+    failed_runs: int = 0
+    tool_calls: int = 0
+    tool_errors: int = 0
+    tool_denied: int = 0
+
+
+class ModelQuality(BaseModel):
+    provider: str
+    model: str
+    answers: int
+    rated_up: int = 0
+    rated_down: int = 0
+    # Les raisons des 👎, et combien de fois chacune.
+    reasons: dict[str, int] = Field(default_factory=dict)
+    tasks: dict[str, TaskQuality] = Field(default_factory=dict)
+    agent: AgentQuality | None = None
+    avg_tokens_per_second: float | None = None
+
+
+RatingReason = Literal["wrong", "slow", "off_topic", "made_up", "incomplete"]
+
+
+class RateMessageRequest(BaseModel):
+    """L'avis sur une réponse : 1, -1, ou None pour le retirer."""
+
+    rating: Literal[1, -1] | None
+    reason: RatingReason | None = None
 
 
 class ModelCard(BaseModel):
@@ -151,6 +197,31 @@ class ModelPick(BaseModel):
     pull_command: str | None = None
     # Le modèle retrouvé dans les benchmarks en ligne, s'il y en a un.
     benchmark: str | None = None
+
+
+class ModelCheckRequest(BaseModel):
+    """Ce que l'utilisateur s'apprête à envoyer, et avec quel modèle."""
+
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    content: str = Field(min_length=1, max_length=20_000)
+    agent: bool = False
+    images: bool = False
+
+
+class ModelSuggestion(BaseModel):
+    provider: str
+    model: str
+    reasons: list[str] = Field(default_factory=list)
+
+
+class ModelCheck(BaseModel):
+    """ok, better (un autre modèle ferait nettement mieux) ou blocking (il ne peut pas)."""
+
+    verdict: Literal["ok", "better", "blocking"]
+    task: Task
+    message: str | None = None
+    suggestion: ModelSuggestion | None = None
 
 
 class BenchmarksStatus(BaseModel):
@@ -289,6 +360,9 @@ class StoredMessage(BaseModel):
     sources: list[Source] | None = None
     # Les outils utilisés par l'agent pour produire cette réponse.
     steps: list[AgentStep] | None = None
+    task: str | None = None
+    rating: int | None = None
+    rating_reason: str | None = None
     # Les fichiers joints à ce message (messages de l'utilisateur).
     attachments: list[AttachmentInfo] = Field(default_factory=list)
     created_at: datetime
@@ -311,6 +385,13 @@ class SendMessageRequest(BaseModel):
 # --- Projets et dossier de travail ---
 
 
+class LinkedFolder(BaseModel):
+    # Absolu.
+    path: str
+    # False si le dossier a disparu depuis.
+    available: bool
+
+
 class ProjectOut(BaseModel):
     id: uuid.UUID
     name: str
@@ -322,6 +403,13 @@ class ProjectOut(BaseModel):
     git_branch: str | None = None
     # Le fichier de consignes transmis au modèle (AGENTS.md ou CLAUDE.md), s'il y en a un.
     instructions_file: str | None = None
+    # Les dossiers liés, ouverts à l'agent dans toutes les conversations du projet.
+    linked_folders: list[LinkedFolder] = []
+
+
+class LinkFolderRequest(BaseModel):
+    # Relatif au dossier atteignable, comme les chemins du navigateur de dossiers.
+    path: str
 
 
 class CreateProjectRequest(BaseModel):
@@ -377,6 +465,27 @@ class ComparisonResultOut(BaseModel):
     reasoning: str | None = None
     metrics: dict[str, Any] | None = None
     error: str | None = None
+    # La note du juge, de 1 à 10, et ce qu'il en dit ({strengths, weaknesses}).
+    judge_score: float | None = None
+    judge_notes: dict[str, str] | None = None
+
+
+class Judgement(BaseModel):
+    """Le verdict du juge sur une comparaison."""
+
+    provider: str
+    model: str
+    # La position de la meilleure réponse, et le résumé du juge.
+    best_position: int | None = None
+    summary: str = ""
+    # Le juge était l'un des modèles comparés : il a pu se favoriser.
+    self_judged: bool = False
+    judged_at: datetime
+
+
+class JudgeRequest(BaseModel):
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
 
 
 class ComparisonSummary(BaseModel):
@@ -391,8 +500,107 @@ class ComparisonDetail(BaseModel):
 
     id: uuid.UUID
     prompt: str
+    task: str | None = None
+    judgement: Judgement | None = None
     created_at: datetime
     results: list[ComparisonResultOut]
+
+
+# --- Dictée ---
+
+
+class VoiceStatus(BaseModel):
+    available: bool
+    model: str
+
+
+class TranscriptOut(BaseModel):
+    text: str
+    language: str | None = None
+    duration_s: float
+
+
+# --- Banc d'essai ---
+
+CheckKind = Literal["none", "contains", "regex"]
+
+
+class BenchCaseIn(BaseModel):
+    """Une question du banc, et comment vérifier la réponse sans modèle quand c'est possible."""
+
+    prompt: str = Field(min_length=1, max_length=20_000)
+    # contains : chaque ligne de check_value doit figurer dans la réponse (sans tenir compte
+    # des majuscules) ; regex : check_value doit y être trouvée ; none : seul le juge note.
+    check_kind: CheckKind = "none"
+    check_value: str | None = Field(default=None, max_length=5_000)
+    reference: str | None = Field(default=None, max_length=20_000)
+
+    @model_validator(mode="after")
+    def a_check_needs_a_value(self) -> Self:
+        if self.check_kind != "none" and not (self.check_value or "").strip():
+            raise ValueError("This check needs a value")
+        if self.check_kind == "regex":
+            try:
+                regex.compile(self.check_value or "")
+            except regex.error as exc:
+                raise ValueError(f"Invalid regular expression: {exc}") from exc
+        return self
+
+
+class BenchCaseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    prompt: str
+    task: str | None = None
+    check_kind: CheckKind
+    check_value: str | None = None
+    reference: str | None = None
+    created_at: datetime
+
+
+class BenchRunRequest(BaseModel):
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    # Facultatif : un juge note aussi chaque réponse (plus lent, mais voit ce qu'un test rate).
+    judge_provider: str | None = None
+    judge_model: str | None = None
+    label: str | None = Field(default=None, max_length=200)
+
+
+class BenchResultOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    case_id: uuid.UUID
+    content: str
+    metrics: dict[str, Any] | None = None
+    error: str | None = None
+    passed: bool | None = None
+    judge_score: float | None = None
+    judge_notes: dict[str, str] | None = None
+
+
+class BenchRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    provider: str
+    model: str
+    judge_provider: str | None = None
+    judge_model: str | None = None
+    label: str | None = None
+    state: Literal["running", "done", "stopped", "error"]
+    error: str | None = None
+    created_at: datetime
+    finished_at: datetime | None = None
+    results: list[BenchResultOut] = Field(default_factory=list)
+
+
+class BenchOverview(BaseModel):
+    cases: list[BenchCaseOut]
+    # Les passages les plus récents d'abord.
+    runs: list[BenchRunOut]
 
 
 # --- Événements émis par un fournisseur pendant qu'il streame une réponse ---

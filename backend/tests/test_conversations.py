@@ -79,7 +79,11 @@ def test_the_model_receives_the_whole_conversation(client, use_providers):
     send(client, conversation_id, "Premier")
     send(client, conversation_id, "Second")
 
-    assert [(m.role, m.content) for m in provider.received] == [
+    system, *messages = provider.received
+    # Hors projet, le modèle apprend qu'il ne voit aucun fichier, pour ne rien inventer.
+    assert system.role == "system"
+    assert "not in a project" in system.content
+    assert [(m.role, m.content) for m in messages] == [
         ("user", "Premier"),
         ("assistant", "Réponse"),
         ("user", "Second"),

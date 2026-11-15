@@ -11,6 +11,9 @@ import {
   type ChatMetrics,
   type ConversationDetail,
   type ModelInfo,
+  rateMessage,
+  type Rating,
+  type RatingReason,
   type Source,
   type StoredMessage,
   type ToolDecision,
@@ -33,6 +36,10 @@ export interface UIMessage {
   steps?: AgentStep[]
   // Les fichiers joints au message (messages de l'utilisateur).
   attachments?: AttachmentItem[]
+  // L'identifiant de la réponse enregistrée (connu dès le début du stream), et votre avis.
+  serverId?: string
+  rating?: Rating | null
+  ratingReason?: RatingReason | null
 }
 
 export type ChatStatus = "idle" | "streaming"
@@ -158,6 +165,9 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
             onSaved()
           }
           switch (event.type) {
+            case "start":
+              patchAnswer(() => ({ serverId: event.messageId }))
+              break
             case "sources":
               patchAnswer(() => ({
                 sources: event.sources,
@@ -165,7 +175,9 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
               }))
               break
             case "reasoning":
-              patchAnswer((m) => ({ reasoning: (m.reasoning ?? "") + event.content }))
+              patchAnswer((m) => ({
+                reasoning: (m.reasoning ?? "") + event.content,
+              }))
               break
             case "token":
               patchAnswer((m) => ({ content: m.content + event.content }))
@@ -222,7 +234,9 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
         if (controller.signal.aborted) {
           patchAnswer(() => ({ stopped: true }))
         } else {
-          patchAnswer(() => ({ error: error instanceof Error ? error.message : String(error) }))
+          patchAnswer(() => ({
+            error: error instanceof Error ? error.message : String(error),
+          }))
         }
       } finally {
         abortRef.current = null
@@ -242,7 +256,10 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
       setMessages((prev) =>
         prev.map((message) =>
           message.steps
-            ? { ...message, steps: updateStep(message.steps, callId, changes) }
+            ? {
+                ...message,
+                steps: updateStep(message.steps, callId, changes),
+              }
             : message,
         ),
       )
@@ -252,9 +269,36 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
     try {
       await approveTool(id, callId, decision, answer)
     } catch (error) {
-      patchStep({ status: "error", output: error instanceof Error ? error.message : String(error) })
+      patchStep({
+        status: "error",
+        output: error instanceof Error ? error.message : String(error),
+      })
     }
   }, [])
+
+  /** Votre avis sur une réponse, affiché tout de suite puis enregistré. */
+  const rate = useCallback(
+    async (localId: string, rating: Rating | null, reason: RatingReason | null = null) => {
+      const id = conversationRef.current
+      const target = messages.find((message) => message.id === localId)
+      if (id === null || !target?.serverId) return
+      const patch = (changes: Partial<UIMessage>) =>
+        setMessages((prev) =>
+          prev.map((message) => (message.id === localId ? { ...message, ...changes } : message)),
+        )
+      const before = {
+        rating: target.rating,
+        ratingReason: target.ratingReason,
+      }
+      patch({ rating, ratingReason: rating === -1 ? reason : null })
+      try {
+        await rateMessage(id, target.serverId, rating, reason)
+      } catch {
+        patch(before) // l'avis n'a pas été enregistré : on remet l'ancien
+      }
+    },
+    [messages],
+  )
 
   const stop = useCallback(() => abortRef.current?.abort(), [])
 
@@ -294,6 +338,7 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
     open,
     reset,
     approve,
+    rate,
     ensureConversation,
   }
 }
@@ -314,5 +359,8 @@ function toUIMessage(message: StoredMessage): UIMessage {
     sources: message.sources ?? undefined,
     steps: message.steps ?? undefined,
     attachments: (message.attachments ?? []).map(fromAttachmentInfo),
+    serverId: message.id,
+    rating: message.rating ?? null,
+    ratingReason: message.rating_reason ?? null,
   }
 }

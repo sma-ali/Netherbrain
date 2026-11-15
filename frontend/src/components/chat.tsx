@@ -1,13 +1,25 @@
 "use client"
 
-import { BrainCircuit, Folder, GitBranch, RotateCw, SquarePen, Upload, Wrench } from "lucide-react"
+import {
+  ArrowDown,
+  BrainCircuit,
+  Folder,
+  FolderSymlink,
+  GitBranch,
+  RotateCw,
+  SquarePen,
+  Upload,
+  Wrench,
+} from "lucide-react"
 import { usePathname, useSearchParams } from "next/navigation"
-import { useEffect, useEffectEvent, useRef, useState, type DragEvent } from "react"
+import { useEffect, useEffectEvent, useState, type DragEvent } from "react"
 
 import { AddProjectDialog } from "@/components/add-project-dialog"
+import { ProjectFoldersDialog } from "@/components/project-folders-dialog"
 import { AppNav } from "@/components/app-nav"
 import { AttachmentChips } from "@/components/attachment-chips"
 import { Composer, ComposerNotice } from "@/components/composer"
+import { BenchCaseDialog } from "@/components/bench-case-dialog"
 import { ConversationTree } from "@/components/conversation-tree"
 import { Message } from "@/components/message"
 import { ModelPicker } from "@/components/model-picker"
@@ -15,7 +27,9 @@ import { Sidebar } from "@/components/sidebar"
 import { Button } from "@/components/ui/button"
 import { useAttachments } from "@/hooks/use-attachments"
 import { useChat } from "@/hooks/use-chat"
+import { useModelCheck } from "@/hooks/use-model-check"
 import { useModelMemory } from "@/hooks/use-model-memory"
+import { useStickToBottom } from "@/hooks/use-stick-to-bottom"
 import { useModels } from "@/hooks/use-models"
 import { useSavedList } from "@/hooks/use-saved-list"
 import {
@@ -28,7 +42,13 @@ import {
   type Project,
   type ProviderStatus,
 } from "@/lib/api"
-import { filesFromDrop, imageBlocker, isLargeFolder, type PickedFile } from "@/lib/attachments"
+import {
+  filesFromDrop,
+  imageBlocker,
+  isImage,
+  isLargeFolder,
+  type PickedFile,
+} from "@/lib/attachments"
 import { defaultModel, rememberPick } from "@/lib/models"
 import { chatPath, conversationIdFromPath } from "@/lib/routes"
 import { cn } from "@/lib/utils"
@@ -38,11 +58,21 @@ export function Chat() {
   const conversations = useSavedList(listConversations, deleteConversation)
   // On enregistre tant que l'historique répond. S'il est indisponible, le chat continue
   // de fonctionner sans rien enregistrer (dégradation gracieuse).
-  const { conversationId, messages, status, send, stop, open, reset, approve, ensureConversation } =
-    useChat({
-      persist: conversations.status !== "error",
-      onSaved: conversations.refresh,
-    })
+  const {
+    conversationId,
+    messages,
+    status,
+    send,
+    stop,
+    open,
+    reset,
+    approve,
+    rate,
+    ensureConversation,
+  } = useChat({
+    persist: conversations.status !== "error",
+    onSaved: conversations.refresh,
+  })
 
   const projects = useSavedList(listProjects, deleteProject)
   // Le projet de la conversation affichée, ou celui d'une nouvelle conversation.
@@ -57,6 +87,10 @@ export function Chat() {
   // Mode agent : actif par défaut, comme dans Claude Code, dès qu'il est possible (un projet
   // dont le dossier existe, et un modèle qui sait appeler des outils).
   const [agent, setAgent] = useState(true)
+  // Le texte en cours de saisie : le garde-fou du modèle le lit.
+  const [draft, setDraft] = useState("")
+  // Une question à garder dans le banc d'essai (fenêtre ouverte), ou null.
+  const [benchDraft, setBenchDraft] = useState<{ prompt: string } | null>(null)
 
   // Les fichiers joints partent avec le prochain message. Ils vivent côté serveur : sans
   // l'historique, on ne peut pas en joindre.
@@ -83,19 +117,14 @@ export function Chat() {
     if (picked) remember(rememberPick(memory, picked, agentContext))
   }
 
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const stickToBottom = useRef(true)
-
   // Suit la réponse pendant qu'elle s'affiche, sauf si l'utilisateur est remonté pour lire.
-  useEffect(() => {
-    const el = scrollRef.current
-    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
-  }, [messages])
-
-  const handleScroll = () => {
-    const el = scrollRef.current
-    if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-  }
+  const {
+    ref: scrollRef,
+    onScroll,
+    onWheel,
+    atBottom,
+    jumpToBottom,
+  } = useStickToBottom(messages, messages.length === 0)
 
   // Change l'adresse sans recharger la page : Next.js synchronise usePathname avec l'historique
   // du navigateur, et les boutons précédent / suivant fonctionnent.
@@ -226,6 +255,9 @@ export function Chat() {
     }
   }
 
+  // Le projet dont on règle les dossiers liés : son identifiant, pour suivre la liste rechargée.
+  const [editingFolders, setEditingFolders] = useState<string | null>(null)
+
   const handleProjectCreated = (created: Project) => {
     setAddingProject(false)
     projects.refresh()
@@ -251,8 +283,38 @@ export function Chat() {
   // proposer d'un clic le modèle capable qu'on aurait eu par défaut.
   const capable =
     agentContext && model && !model.tools ? defaultModel(models.models, true, memory) : null
+  const guard = useModelCheck(model ?? null, draft, {
+    agent: agentOn,
+    images: attachments.items.some(isImage),
+    scope: conversationId,
+  })
+  const suggested = guard.check?.suggestion
+    ? models.models.find(
+        (m) =>
+          m.provider === guard.check?.suggestion?.provider &&
+          m.id === guard.check?.suggestion?.model,
+      )
+    : undefined
   const notices = (
     <>
+      {guard.check && suggested && (
+        <ComposerNotice
+          tone="warning"
+          onDismiss={guard.keep}
+          action={
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => pickModel(modelKey(suggested))}
+            >
+              Use {suggested.id}
+            </Button>
+          }
+        >
+          <span title={guard.check.suggestion?.reasons.join("\n")}>{guard.check.message}</span>
+        </ComposerNotice>
+      )}
       {project && model && agentContext && !model.tools && (
         <ComposerNotice
           tone="warning"
@@ -321,6 +383,7 @@ export function Chat() {
           onDelete={handleDelete}
           onAddProject={() => setAddingProject(true)}
           onDeleteProject={handleDeleteProject}
+          onEditFolders={(edited) => setEditingFolders(edited.id)}
         />
       </Sidebar>
       <AddProjectDialog
@@ -328,6 +391,12 @@ export function Chat() {
         onOpenChange={setAddingProject}
         onCreated={handleProjectCreated}
       />
+      <ProjectFoldersDialog
+        project={projects.items.find((p) => p.id === editingFolders) ?? null}
+        onClose={() => setEditingFolders(null)}
+        onChanged={() => projects.refresh()}
+      />
+      <BenchCaseDialog draft={benchDraft} onClose={() => setBenchDraft(null)} />
 
       <div
         className="relative flex min-w-0 flex-1 flex-col"
@@ -369,7 +438,12 @@ export function Chat() {
           </div>
         </header>
 
-        <main ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto">
+        <main
+          ref={scrollRef}
+          onScroll={onScroll}
+          onWheel={onWheel}
+          className="flex-1 overflow-y-auto"
+        >
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6">
             {messages.length === 0 ? (
               <EmptyState
@@ -388,15 +462,32 @@ export function Chat() {
                   message={message}
                   streaming={streaming && index === messages.length - 1}
                   onApprove={approve}
+                  onRate={rate}
+                  onAddToBench={(prompt) => setBenchDraft({ prompt })}
                 />
               ))
             )}
           </div>
+          {!atBottom && messages.length > 0 && (
+            <div className="pointer-events-none sticky bottom-3 flex justify-center">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="pointer-events-auto shadow-md"
+                onClick={jumpToBottom}
+              >
+                <ArrowDown />
+                {streaming ? "Follow the answer" : "Jump to latest"}
+              </Button>
+            </div>
+          )}
         </main>
 
         <footer className="mx-auto w-full max-w-3xl px-4 pb-4">
           <Composer
             onSend={handleSend}
+            onDraftChange={setDraft}
             onStop={stop}
             streaming={streaming}
             disabled={!model}
@@ -453,6 +544,14 @@ function ProjectBadge({ project }: { project: Project }) {
         <span className="hidden items-center gap-1 font-mono text-xs text-muted-foreground sm:flex">
           <GitBranch className="size-3.5" />
           {project.git_branch}
+        </span>
+      )}
+      {project.linked_folders.length > 0 && (
+        <span
+          className="hidden items-center gap-1 text-xs text-muted-foreground md:flex"
+          title={`Linked folders:\n${project.linked_folders.map((f) => f.path).join("\n")}`}
+        >
+          <FolderSymlink className="size-3.5" />+{project.linked_folders.length}
         </span>
       )}
       {project.instructions_file && (

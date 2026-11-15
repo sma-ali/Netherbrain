@@ -135,9 +135,16 @@ def test_a_folder_belongs_to_a_single_project(client, workspace):
     assert create_project(client, "nb/").status_code == 409
 
 
-@pytest.mark.parametrize("path", ["", ".", "nope"])
-def test_the_workspace_itself_or_a_missing_folder_is_refused(client, workspace, path):
-    assert create_project(client, path).status_code == 400
+def test_a_missing_folder_is_refused(client, workspace):
+    assert create_project(client, "nope").status_code == 400
+
+
+@pytest.mark.parametrize("path", ["", "."])
+def test_the_home_folder_itself_can_be_a_project(client, workspace, path):
+    response = create_project(client, path)
+
+    assert response.status_code == 201
+    assert response.json()["path"] == str(workspace.resolve())
 
 
 def test_a_project_whose_folder_disappeared_is_unavailable(client, workspace):

@@ -17,8 +17,17 @@ dependencies = [
     "pydantic-settings>=2.15.0",
     "pypdf>=6.18.1",
     "python-multipart>=0.0.32",
+    "regex>=2026.11.9",
     "sqlalchemy[asyncio]>=2.0.52",
     "uvicorn[standard]>=0.52.4",
+]
+
+[project.optional-dependencies]
+# Dictée au micro, transcrite sur la machine (Whisper, sur le processeur). Facultatif : ~440 Mo.
+voice = [
+    "faster-whisper>=1.2.1",
+    # PyAV 19 n'accepte plus l'option metadata_errors que faster-whisper 1.2 lui passe.
+    "av>=15.1,<19",
 ]
 
 [build-system]

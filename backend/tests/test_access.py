@@ -247,8 +247,18 @@ def test_a_project_can_be_any_folder_of_the_home_folder(client, workspace):
 
     assert response.status_code == 201
     assert response.json()["path"] == str((workspace / "Projects" / "heretic").resolve())
-    # Le dossier personnel entier ouvrirait tout à la lecture, sans accord.
-    assert client.post("/api/projects", json={"path": ""}).status_code == 400
+    # Le dossier personnel entier aussi : ses secrets restent demandés à chaque fois.
+    assert client.post("/api/projects", json={"path": ""}).status_code == 201
+
+
+def test_a_project_on_the_home_folder_still_asks_for_secrets(home):
+    box = Toolbox(home, reach=home)
+
+    assert box.access("read_file", {"path": "projet/app.py"}) is None
+    assert box.access("read_file", {"path": "projet/.env"}) == Access(folder=None, sensitive=True)
+    assert box.access("read_file", {"path": ".config/cles/tmdb.env"}) == Access(
+        folder=None, sensitive=True
+    )
 
 
 # --- La boucle de l'agent ---
@@ -369,3 +379,71 @@ def test_opening_a_folder_does_not_allow_writing_in_it(
 
     assert names(response).count("tool_request") == 2
     assert not (heretic / "b.txt").exists()
+
+
+# --- Les dossiers liés au projet ---
+
+
+def test_a_linked_folder_is_open_without_asking(home):
+    box = Toolbox(home / "projet", reach=home, linked=[home / "heretic"])
+
+    assert box.access("read_file", {"path": "~/heretic/src/main.py"}) is None
+    assert "print('heretic')" in run(box, "read_file", path="~/heretic/src/main.py")
+    # Les secrets, eux, se redemandent toujours.
+    secret = box.access("read_file", {"path": "~/heretic/.env"})
+    assert secret is not None and secret.sensitive
+
+
+def test_a_linked_folder_outside_the_reach_is_ignored(home, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("ailleurs")
+
+    box = Toolbox(home / "projet", reach=home, linked=[outside])
+
+    assert "outside the folders" in run(box, "list_files", path=str(outside))
+
+
+def linked_project(client, workspace: Path) -> str:
+    (workspace / "projet").mkdir()
+    (workspace / "heretic").mkdir()
+    return client.post("/api/projects", json={"path": "projet"}).json()["id"]
+
+
+def test_linking_and_unlinking_a_folder(client, workspace):
+    project_id = linked_project(client, workspace)
+    heretic = str((workspace / "heretic").resolve())
+
+    linked = client.post(f"/api/projects/{project_id}/folders", json={"path": "heretic"})
+    again = client.post(f"/api/projects/{project_id}/folders", json={"path": "heretic"})
+
+    assert linked.status_code == 200
+    assert linked.json()["linked_folders"] == [{"path": heretic, "available": True}]
+    assert again.json()["linked_folders"] == linked.json()["linked_folders"]  # pas de doublon
+    unlinked = client.delete(f"/api/projects/{project_id}/folders", params={"path": heretic})
+    assert unlinked.json()["linked_folders"] == []
+
+
+@pytest.mark.parametrize("path", ["", ".ssh", "projet/src", "../.."])
+def test_folders_that_cannot_be_linked(client, workspace, path):
+    project_id = linked_project(client, workspace)
+    (workspace / ".ssh").mkdir()
+    (workspace / "projet" / "src").mkdir()
+
+    response = client.post(f"/api/projects/{project_id}/folders", json={"path": path})
+
+    assert response.status_code == 400
+
+
+def test_the_agent_reads_a_linked_folder_without_asking(
+    client, workspace, heretic, use_providers, approvals
+):
+    use_providers(
+        FakeProvider(turns=[[outside_read(workspace, "c1")], [TokenEvent(content="Lu.")]])
+    )
+    conversation_id, _ = make_project(client, workspace, {"app.py": "x = 1\n"})
+    project_id = client.get(f"/api/conversations/{conversation_id}").json()["project_id"]
+    client.post(f"/api/projects/{project_id}/folders", json={"path": "heretic"})
+
+    response = ask(client, conversation_id)
+
+    assert "tool_request" not in names(response)
+    assert "print('heretic')" in event_of(response, "tool_result")["output"]

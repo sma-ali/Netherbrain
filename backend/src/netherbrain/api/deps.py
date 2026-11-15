@@ -43,7 +43,11 @@ OPENROUTER_HEADERS = {
 def build_registry(settings: Settings) -> ProviderRegistry:
     """Ollama est toujours présent ; les autres s'activent avec leur clé d'API ou leur URL."""
     providers: list[LLMProvider] = [
-        OllamaProvider(settings.ollama_base_url, context_length=settings.ollama_context_length),
+        OllamaProvider(
+            settings.ollama_base_url,
+            context_length=settings.ollama_context_length,
+            context_overrides=settings.ollama_context_overrides,
+        ),
     ]
     if settings.llamacpp_base_url:
         providers.append(LlamaCppProvider(settings.llamacpp_base_url))

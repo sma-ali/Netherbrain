@@ -4,6 +4,7 @@ import type { UIMessage } from "@/hooks/use-chat"
 import {
   createComparison,
   getComparison,
+  judgeComparison,
   modelKey,
   streamChat,
   streamComparisonResult,
@@ -38,6 +39,8 @@ export function useComparison({ persist, onSaved }: UseComparisonOptions) {
   const [contenders, setContenders] = useState<Contender[]>([])
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // La comparaison telle qu'enregistrée, avec le verdict du juge s'il y en a un.
+  const [judged, setJudged] = useState<ComparisonDetail | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   // La dernière comparaison ouverte : ignore les réponses arrivées trop tard.
   const requestedRef = useRef<string | null>(null)
@@ -51,6 +54,7 @@ export function useComparison({ persist, onSaved }: UseComparisonOptions) {
       setComparisonId(null)
       setPrompt(content)
       setError(null)
+      setJudged(null)
       setContenders(
         models.map((model) => ({
           key: modelKey(model),
@@ -168,6 +172,7 @@ export function useComparison({ persist, onSaved }: UseComparisonOptions) {
       if (requestedRef.current !== id) return
       setPrompt(comparison.prompt)
       setContenders(comparison.results.map(toContender))
+      setJudged(comparison)
     } catch (err) {
       if (requestedRef.current !== id) return
       setError(err instanceof Error ? err.message : String(err))
@@ -183,9 +188,32 @@ export function useComparison({ persist, onSaved }: UseComparisonOptions) {
     setPrompt(null)
     setContenders([])
     setError(null)
+    setJudged(null)
   }, [])
 
-  return { comparisonId, prompt, contenders, running, error, run, stop, open, reset }
+  /** Fait noter les réponses par un modèle juge ; lève une erreur s'il n'y arrive pas. */
+  const judge = useCallback(
+    async (model: ModelInfo) => {
+      if (comparisonId === null) return
+      const detail = await judgeComparison(comparisonId, model)
+      if (requestedRef.current === comparisonId) setJudged(detail)
+    },
+    [comparisonId],
+  )
+
+  return {
+    comparisonId,
+    prompt,
+    contenders,
+    running,
+    error,
+    run,
+    stop,
+    open,
+    reset,
+    judged,
+    judge,
+  }
 }
 
 function toContender(result: ComparisonResultData): Contender {

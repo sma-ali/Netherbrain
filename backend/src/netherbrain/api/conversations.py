@@ -10,7 +10,9 @@ import anyio
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import selectinload
 
+from netherbrain.advisor.needs import needs_from_keywords
 from netherbrain.agent.approvals import Reply
 from netherbrain.agent.tools import Toolbox
 from netherbrain.api.deps import (
@@ -24,6 +26,7 @@ from netherbrain.api.deps import (
     WorkspaceDep,
     get_provider_or_404,
 )
+from netherbrain.api.projects import linked_folders
 from netherbrain.api.streaming import (
     StreamResult,
     sse,
@@ -31,14 +34,14 @@ from netherbrain.api.streaming import (
     stream_agent,
     stream_answer,
 )
-from netherbrain.db.models import Conversation
+from netherbrain.db.models import Conversation, Message
 from netherbrain.db.repository import (
     ConversationRepository,
     DocumentRepository,
     ProjectRepository,
     make_title,
 )
-from netherbrain.projects.prompt import build_project_context
+from netherbrain.projects.prompt import OUTSIDE_PROJECT, build_project_context
 from netherbrain.projects.workspace import Workspace, locate_project
 from netherbrain.rag.context import attachment_context
 from netherbrain.rag.images import add_images, can_read_images
@@ -48,8 +51,10 @@ from netherbrain.schemas import (
     ConversationDetail,
     ConversationSummary,
     CreateConversationRequest,
+    RateMessageRequest,
     SendMessageRequest,
     Source,
+    StoredMessage,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,13 +73,16 @@ async def get_or_404(
 
 async def project_of(
     session: DbSession, conversation: Conversation, reach: Workspace, workspace: Workspace
-) -> tuple[str, Path] | None:
-    """Le nom et le dossier du projet de la conversation, si son dossier existe encore."""
+) -> tuple[str, Path, list[Path]] | None:
+    """Le nom, le dossier et les dossiers liés du projet de la conversation, si son dossier
+    existe encore."""
     if conversation.project_id is None:
         return None
     project = await ProjectRepository(session).get(conversation.project_id)
     folder = locate_project(project.path, reach, workspace) if project else None
-    return (project.name, folder) if project and folder else None
+    if project is None or folder is None:
+        return None
+    return project.name, folder, linked_folders(project, reach, workspace)
 
 
 async def check_attachments(
@@ -189,7 +197,10 @@ async def send_message(
     # car certains modèles ignorent ceux qui suivent le premier.
     system: list[str] = []
     if project is not None:
-        system.append(build_project_context(*project, agent=request.agent))
+        name, folder, linked = project
+        system.append(build_project_context(name, folder, agent=request.agent, linked=linked))
+    else:
+        system.append(OUTSIDE_PROJECT)
     # Tous les fichiers joints à la conversation, pas seulement ceux de ce message :
     # en entier s'ils sont courts, sinon les passages les plus proches de la question.
     attachments = await attachment_context(
@@ -210,6 +221,7 @@ async def send_message(
         Toolbox(
             project[1],
             reach=reach.root,
+            linked=project[2],
             max_output_chars=settings.agent_max_output_chars,
             command_timeout=settings.agent_command_timeout,
             allow_commands=settings.agent_allow_commands,
@@ -225,9 +237,15 @@ async def send_message(
         await documents.attach(conversation_id, request.attachment_ids, message.id)
     await session.commit()
 
+    # L'identifiant de la réponse, choisi d'avance : l'interface le reçoit dès le début du
+    # stream, pour pouvoir donner son avis sans recharger la conversation.
+    answer_id = uuid.uuid7()
+    task = "agent" if toolbox is not None else needs_from_keywords(request.content).tasks[0]
+
     async def event_stream() -> AsyncIterator[str]:
         result = StreamResult()
         try:
+            yield sse("start", {"message_id": str(answer_id)})
             if attachments.sources or attachments.warning:
                 # Les sources partent en premier : l'interface les affiche avant la réponse.
                 yield sse(
@@ -258,7 +276,13 @@ async def send_message(
             # écriture de l'annulation que déclenche la déconnexion.
             with anyio.CancelScope(shield=True):
                 await save_answer(
-                    session_factory, conversation_id, request, result, attachments.sources
+                    session_factory,
+                    conversation_id,
+                    request,
+                    result,
+                    attachments.sources,
+                    answer_id=answer_id,
+                    task=task,
                 )
 
     return sse_response(event_stream())
@@ -280,18 +304,33 @@ async def save_answer(
     request: SendMessageRequest,
     result: StreamResult,
     sources: list[Source],
+    *,
+    answer_id: uuid.UUID | None = None,
+    task: str | None = None,
 ) -> None:
+    metrics = result.metrics
+    if request.agent:
+        # Les traces de l'agent, comptées une fois pour toutes : elles notent sa fiabilité.
+        statuses = [step.get("status") for step in result.steps]
+        metrics = {
+            **(metrics or {}),
+            "tool_calls": len(statuses),
+            "tool_errors": statuses.count("error"),
+            "tool_denied": statuses.count("denied"),
+        }
     # Une session neuve : celle de la requête a pu être fermée pendant le stream.
     try:
         async with session_factory() as session:
             await ConversationRepository(session).add_message(
                 conversation_id,
+                **({"id": answer_id} if answer_id else {}),
                 role="assistant",
+                task=task,
                 content=result.content,
                 reasoning=result.reasoning or None,
                 provider=request.provider,
                 model=request.model,
-                metrics=result.metrics,
+                metrics=metrics,
                 error=result.error,
                 stopped=not result.finished and result.error is None,
                 sources=[s.model_dump(mode="json") for s in sources] or None,
@@ -301,3 +340,21 @@ async def save_answer(
     except SQLAlchemyError, OSError:
         # La réponse est déjà partie : impossible de prévenir le client, on journalise.
         logger.exception("Could not save the answer of conversation %s", conversation_id)
+
+
+@router.put("/{conversation_id}/messages/{message_id}/rating")
+async def rate_message(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    request: RateMessageRequest,
+    session: DbSession,
+) -> StoredMessage:
+    """Votre avis sur une réponse : il compte dans les notes du modèle pour ce type de tâche."""
+    message = await session.get(Message, message_id, options=[selectinload(Message.attachments)])
+    if message is None or message.conversation_id != conversation_id or message.role != "assistant":
+        raise HTTPException(status_code=404, detail="Answer not found")
+    message.rating = request.rating
+    # Une raison n'a de sens que pour une mauvaise réponse.
+    message.rating_reason = request.reason if request.rating == -1 else None
+    await session.commit()
+    return StoredMessage.model_validate(message)

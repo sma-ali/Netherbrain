@@ -1,5 +1,6 @@
 """Routes des comparaisons : la même question posée à plusieurs modèles, enregistrée."""
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator
@@ -9,15 +10,25 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from netherbrain.api.deps import DbSession, Registry, SessionFactory, get_provider_or_404
+from netherbrain.api.deps import (
+    DbSession,
+    Registry,
+    SessionFactory,
+    SettingsDep,
+    get_provider_or_404,
+)
 from netherbrain.api.streaming import StreamResult, sse_response, stream_answer
-from netherbrain.db.models import Comparison
+from netherbrain.db.models import Comparison, utcnow
 from netherbrain.db.repository import ComparisonRepository
+from netherbrain.providers import ProviderError
+from netherbrain.quality.judge import JudgeError, judge
 from netherbrain.schemas import (
     ChatMessage,
     ComparisonDetail,
     ComparisonSummary,
     CreateComparisonRequest,
+    Judgement,
+    JudgeRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -112,6 +123,64 @@ async def run_result(
                 await save_outcome(session_factory, result_id, outcome)
 
     return sse_response(event_stream())
+
+
+@router.post("/{comparison_id}/judge")
+async def judge_comparison(
+    comparison_id: uuid.UUID,
+    request: JudgeRequest,
+    registry: Registry,
+    session: DbSession,
+    settings: SettingsDep,
+) -> ComparisonDetail:
+    """Fait noter les réponses par un modèle juge ; ses notes comptent sur la page /quality."""
+    comparison = await get_or_404(ComparisonRepository(session), comparison_id)
+    provider = get_provider_or_404(registry, request.provider)
+    if any(result.state in ("pending", "running") for result in comparison.results):
+        raise HTTPException(status_code=409, detail="Wait for every answer before judging")
+    answered = [r for r in comparison.results if r.state == "done" and r.content.strip()]
+    if len(answered) < 2:
+        raise HTTPException(status_code=409, detail="At least two answers are needed to judge")
+
+    # Clore la transaction de lecture : le juge peut prendre des minutes, une connexion
+    # « idle in transaction » tout ce temps épuiserait le pool. Les objets restent utilisables
+    # (expire_on_commit=False) et la session rouvre une transaction pour l'écriture.
+    await session.commit()
+    try:
+        async with asyncio.timeout(settings.judge_timeout):
+            grades, best, summary = await judge(
+                provider,
+                request.model,
+                comparison.prompt,
+                [result.content for result in answered],
+                # Toujours le même ordre pour une comparaison : rejuger donne un verdict comparable.
+                seed=comparison.id.int,
+            )
+    except TimeoutError as exc:
+        raise HTTPException(
+            status.HTTP_504_GATEWAY_TIMEOUT, detail="The judge took too long"
+        ) from exc
+    except (ProviderError, JudgeError) as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    for result in comparison.results:
+        result.judge_score = None
+        result.judge_notes = None
+    for result, grade in zip(answered, grades, strict=True):
+        result.judge_score = grade.score
+        result.judge_notes = {"strengths": grade.strengths, "weaknesses": grade.weaknesses}
+    comparison.judgement = Judgement(
+        provider=request.provider,
+        model=request.model,
+        best_position=answered[best].position if best is not None else None,
+        summary=summary,
+        self_judged=any(
+            r.provider == request.provider and r.model == request.model for r in comparison.results
+        ),
+        judged_at=utcnow(),
+    ).model_dump(mode="json")
+    await session.commit()
+    return ComparisonDetail.model_validate(comparison)
 
 
 async def save_outcome(

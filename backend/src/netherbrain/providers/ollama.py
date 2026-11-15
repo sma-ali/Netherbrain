@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
@@ -19,6 +20,12 @@ from netherbrain.schemas import (
     UsageEvent,
 )
 
+# Les capacités lues dans la fiche détaillée des modèles, par (adresse d'Ollama, empreinte).
+_SHOWN_CAPABILITIES: dict[tuple[str, str], list[str]] = {}
+# Les fiches illisibles, et quand : redemandées au plus toutes les SHOW_RETRY_S secondes.
+_SHOW_FAILED: dict[tuple[str, str], float] = {}
+SHOW_RETRY_S = 300
+
 
 class OllamaProvider(OpenAICompatibleProvider):
     """Ollama, à travers son API native plutôt que sa façade compatible OpenAI.
@@ -35,6 +42,7 @@ class OllamaProvider(OpenAICompatibleProvider):
         name: str = "ollama",
         *,
         context_length: int = 0,
+        context_overrides: dict[str, int] | None = None,
         chat_timeout: float = 600.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -42,9 +50,21 @@ class OllamaProvider(OpenAICompatibleProvider):
         # http://localhost:11434/v1 → http://localhost:11434
         self._native_url = base_url.rstrip("/").removesuffix("/v1")
         self._context_length = context_length
+        self._context_overrides = context_overrides or {}
         self._chat_timeout = chat_timeout
         # Les tests remplacent le réseau par des réponses préparées à l'avance.
         self._transport = transport
+
+    def _num_ctx(self, model: str) -> int:
+        """Le contexte demandé pour ce modèle : son exception, sinon le réglage commun.
+
+        Ollama nomme « gemma:latest » le modèle qu'on a créé sous le nom « gemma » : l'exception
+        vaut pour les deux écritures.
+        """
+        for name in (model, model.removesuffix(":latest")):
+            if name in self._context_overrides:
+                return self._context_overrides[name]
+        return self._context_length
 
     async def describe_models(self) -> list[ModelCard]:
         try:
@@ -58,8 +78,50 @@ class OllamaProvider(OpenAICompatibleProvider):
             ) from exc
         except httpx.HTTPError as exc:
             raise ProviderError(f"{self.name}: {str(exc) or type(exc).__name__}") from exc
-        cards = [card_from_ollama(self.name, raw) for raw in response.json().get("models", [])]
+        models = response.json().get("models", [])
+        await self._complete_capabilities(models)
+        cards = [card_from_ollama(self.name, raw) for raw in models]
         return sorted(cards, key=lambda card: card.id)
+
+    async def _complete_capabilities(self, models: list[dict[str, Any]]) -> None:
+        """Les capacités de la fiche détaillée (POST /api/show), plus complètes que la liste.
+
+        Pour un modèle importé (un GGUF « heretic », par exemple), GET /api/tags n'annonce
+        parfois que « completion » et « vision », alors que /api/show sait qu'il utilise des
+        outils et réfléchit : sans elle, le mode agent lui serait refusé à tort. La fiche ne
+        change qu'avec le modèle : elle est gardée en mémoire par empreinte (digest).
+        """
+        now = time.monotonic()
+
+        def key(raw: dict[str, Any]) -> tuple[str, str]:
+            # L'empreinte change avec le modèle ; à défaut, son nom.
+            return self._native_url, raw.get("digest") or raw.get("name") or ""
+
+        missing = [
+            raw
+            for raw in models
+            if key(raw) not in _SHOWN_CAPABILITIES
+            and now - _SHOW_FAILED.get(key(raw), -SHOW_RETRY_S) >= SHOW_RETRY_S
+        ]
+        if missing:
+            async with httpx.AsyncClient(timeout=5, transport=self._transport) as client:
+                shown = await asyncio.gather(
+                    *(
+                        self._show(client, raw.get("name") or raw.get("model") or "")
+                        for raw in missing
+                    )
+                )
+            for raw, show in zip(missing, shown, strict=True):
+                capabilities = show.get("capabilities")
+                if isinstance(capabilities, list):
+                    _SHOWN_CAPABILITIES[key(raw)] = capabilities
+                else:
+                    # Fiche illisible : on s'en passe un moment, sans la redemander à chaque
+                    # appel (le garde-fou du chat liste les modèles à chaque pause de frappe).
+                    _SHOW_FAILED[key(raw)] = now
+        for raw in models:
+            extra = _SHOWN_CAPABILITIES.get(key(raw), [])
+            raw["capabilities"] = list(dict.fromkeys([*(raw.get("capabilities") or []), *extra]))
 
     async def list_models(self) -> list[str]:
         # Les modèles d'embeddings ne savent pas discuter : on ne les propose pas au chat.
@@ -80,9 +142,9 @@ class OllamaProvider(OpenAICompatibleProvider):
         }
         if tools:
             payload["tools"] = tools
-        if self._context_length:
+        if num_ctx := self._num_ctx(model):
             # La fenêtre de contexte demandée au moteur : tout ce qui dépasse serait oublié.
-            payload["options"] = {"num_ctx": self._context_length}
+            payload["options"] = {"num_ctx": num_ctx}
 
         try:
             async with (
@@ -135,13 +197,18 @@ class OllamaProvider(OpenAICompatibleProvider):
         return experts
 
     async def _model_info(self, client: httpx.AsyncClient, model: str) -> dict[str, Any]:
+        info = (await self._show(client, model)).get("model_info")
+        return info if isinstance(info, dict) else {}
+
+    async def _show(self, client: httpx.AsyncClient, model: str) -> dict[str, Any]:
+        """La fiche détaillée d'un modèle ; vide si elle est illisible."""
         try:
             response = await client.post(f"{self._native_url}/api/show", json={"model": model})
             response.raise_for_status()
-            info = response.json().get("model_info")
-        except httpx.HTTPError, ValueError, AttributeError:
+            body = response.json()
+        except httpx.HTTPError, ValueError:
             return {}
-        return info if isinstance(info, dict) else {}
+        return body if isinstance(body, dict) else {}
 
     async def complete_json(
         self,
@@ -158,8 +225,8 @@ class OllamaProvider(OpenAICompatibleProvider):
         """
         # Le même contexte que pour discuter : un autre ferait recharger le modèle en VRAM.
         options: dict[str, Any] = {"temperature": 0}
-        if self._context_length:
-            options["num_ctx"] = self._context_length
+        if num_ctx := self._num_ctx(model):
+            options["num_ctx"] = num_ctx
         payload: dict[str, Any] = {
             "model": model,
             "messages": [native_message(message) for message in messages],

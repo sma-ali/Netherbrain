@@ -42,6 +42,8 @@ affiche le dossier, la branche Git en cours et le fichier de consignes du projet
 Dans une conversation de projet, le modèle reçoit en message système le nom du projet, le
 contenu de la racine de son dossier et ses consignes : le fichier `AGENTS.md` (format ouvert,
 partagé par plusieurs outils de code) ou, à défaut, `CLAUDE.md`.
+Hors projet, il apprend seulement qu'il ne voit aucun fichier et qu'il faut ouvrir un projet en
+mode Agent pour en lire ou en modifier : sans cela, il inventait une architecture.
 
 Un projet peut être **n'importe quel dossier de votre dossier personnel**
 (`NETHERBRAIN_ACCESS_ROOT`, `~` par défaut), comme dans Claude Code : rien à copier ni à
@@ -74,13 +76,22 @@ ou commençant par `~` (`~/Projects/heretic/README.md`) vise un autre dossier : 
 affiche le dossier à ouvrir, le dépôt Git entier quand il y en a un, et propose « Allow once »,
 « Open heretic for this conversation » ou « Deny ». Une fois ouvert, le dossier se lit comme le
 projet ; y écrire demande toujours votre accord. Le dossier personnel entier ne s'ouvre jamais
-pour la conversation, seulement pour un appel. Les **fichiers de secrets** se redemandent à
+pour la conversation, seulement pour un appel, sauf à en faire un projet (`~` se choisit dans
+« Add a project »). Les **fichiers de secrets** se redemandent à
 chaque fois, même dans un dossier ouvert : `.env`, clés privées (`id_ed25519`, `*.pem`…),
 `~/.ssh`, `~/.config/cles`, `~/.aws`, `~/.claude`, `~/.kube`, `.npmrc`, historiques du shell,
 et les fichiers qui feraient exécuter du code (`~/.bashrc`, `.git/hooks`, `.git/config`).
 `list_files` et `search_files` ne les lisent jamais, `git_diff` les laisse de côté, et un commit
 qui embarquerait un `.env` oublié par le `.gitignore` le signale, sans montrer son contenu.
 Les dossiers ouverts sont oubliés au redémarrage de l'API.
+
+Pour qu'un dossier reste ouvert dans **toutes les conversations d'un projet**, liez-le au projet
+(icône de lien dans la barre latérale, au survol du projet) : un autre dépôt, une doc, une
+bibliothèque partagée. Comme pour un projet, une étape demande de l'approuver. L'agent le lit
+alors sans demander, et l'en-tête de la conversation affiche le nombre de dossiers liés ; y
+écrire, y lancer une commande ou lire un secret demande toujours votre accord. Le dossier
+personnel entier, un dossier de secrets (`~/.ssh`…) ou un sous-dossier du projet ne peuvent
+pas être liés. Délier un dossier ne le touche jamais.
 
 Avant d'autoriser une écriture, on voit **exactement ce qui va changer** : un diff façon
 `git diff`, lignes retirées en rouge, ajoutées en vert, numérotées, avec 3 lignes de contexte.
@@ -224,6 +235,97 @@ Le délai avant le premier token d'un modèle local inclut son chargement en VRA
 
 Chaque comparaison est enregistrée : on la retrouve dans l'historique, avec la réponse et les
 métriques de chaque modèle.
+
+## Confort du chat
+
+- **Dictée au micro** : le bouton micro de la zone de saisie enregistre, puis la voix est
+  transcrite **sur la machine** par [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
+  sur le processeur pour laisser la VRAM aux modèles de langage. Le texte s'ajoute à ce qui est
+  déjà saisi, sans être envoyé : on peut le relire. Échap annule une dictée. Le modèle
+  (`NETHERBRAIN_WHISPER_MODEL`, `small` par défaut, environ 3 s pour 10 s de voix) est
+  téléchargé une fois depuis Hugging Face, puis plus rien ne sort de la machine. C'est une
+  dépendance facultative (~440 Mo), incluse dans l'image Docker : hors Docker,
+  `uv sync --extra voice`. Sans elle, le bouton n'apparaît pas. Le navigateur n'autorise le
+  micro que sur `localhost` ou en HTTPS. Une dictée dure au plus 5 minutes : le navigateur
+  s'arrête de lui-même, et l'API refuse plus long (`NETHERBRAIN_WHISPER_MAX_SECONDS`, 300 s ;
+  `NETHERBRAIN_WHISPER_MAX_BYTES`, 10 Mo), la durée étant mesurée après décodage.
+- **Défilement libre** : pendant qu'une réponse s'écrit, remonter (molette, barre, clavier)
+  décroche aussitôt la vue ; « Follow the answer » la recolle, comme redescendre tout en bas.
+- **Échap**, où que soit le focus dans la zone de saisie, arrête la réponse en cours. Chaque message et chaque réponse se copient d'un clic.
+- L'agent lance lui-même les vérifications que nomment les consignes du projet (tests, lint)
+  après avoir modifié du code, et dit lesquelles il a lancées.
+
+## Qualité mesurée
+
+Sous chaque réponse : copier, 👍 ou 👎. Un 👎 propose d'en dire la raison en un clic
+(fausse, inventée, incomplète, hors sujet, trop lente). Chaque réponse est rangée par **type de
+tâche** (code, rédaction, résumé…), deviné par mots-clés à l'envoi, sans appeler de modèle ; en
+mode agent, c'est « agent ».
+
+En mode agent, les traces des outils sont comptées à l'enregistrement de la réponse : appels,
+appels en erreur (un `edit_file` qui ne trouve pas son texte, un fichier absent…), refus de votre
+part (qui ne comptent pas contre le modèle) et tâches abandonnées.
+
+La page `/quality` rassemble tout par modèle. À partir de 3 signaux sur un type de tâche, le
+modèle y reçoit une note de 0 à 100 %, lissée (deux 👍 ne font pas 100 %) : `(👍 + 1) / (avis + 2)`.
+Les notes du juge s'y ajoutent comme autant d'avis.
+
+### Garde-fou du modèle
+
+Pendant que vous écrivez, le chat vérifie que le modèle choisi convient à la demande. S'il en
+existe un nettement meilleur, un bandeau le dit, avec la raison (« For code, ornith:9b looks
+better: fit 100% vs 60%, 4.0× faster here ») et un bouton pour en changer. Il ne change jamais de
+modèle tout seul, et « × » le fait taire pour ce modèle et ce type de tâche jusqu'à la
+conversation suivante.
+
+- Il lit la demande **par mots-clés, sans LLM** : charger un second modèle à chaque message
+  coûterait plus cher que l'erreur évitée. Le mode agent et les images comptent aussi.
+- Il reprend le score du conseiller, où **ce qui est mesuré ici** (vos avis, le juge, la
+  fiabilité des outils de l'agent) pèse autant que la grille et les benchmarks réunis.
+- Il ne parle que si l'écart est net (0,12 point de score), et plus net encore (0,2) quand il
+  faudrait décharger de la VRAM le modèle déjà chargé pour en charger un autre.
+- Un modèle local choisi ne se voit jamais proposer un modèle dans le cloud.
+
+### Juge
+
+Une comparaison terminée peut être **jugée** : un modèle choisi note chaque réponse de 1 à 10,
+avec une phrase de points forts et une de points faibles, désigne la meilleure et résume. Les
+critères sont fixes, dans cet ordre : exactitude (rien d'inventé, du code qui marche), respect
+de la demande, complétude, clarté. Une réponse fausse ne dépasse pas 4, même bien écrite.
+
+Contre les biais connus des juges : les réponses sont **anonymes** (A, B, C…) et leur ordre est
+**mélangé** (toujours le même pour une comparaison, pour que rejuger reste comparable). Par
+défaut, le juge proposé est un modèle qui n'a pas concouru ; s'il a concouru, sa propre note
+n'entre pas dans la page `/quality`. Les autres notes y comptent comme des avis, ramenées
+entre 0 et 1, dans le type de tâche de la question. Un juge local peut prendre une minute
+(`NETHERBRAIN_JUDGE_TIMEOUT`, 600 s par défaut).
+
+### Banc d'essai
+
+Le banc garde des questions pour les **reposer à un modèle** quand on en télécharge un nouveau
+ou qu'on change une consigne, et voir ce qui progresse ou casse. On y ajoute une question depuis
+le chat (survol d'un de vos messages, « Add to bench ») ou depuis la page `/quality`.
+
+Chaque question a sa vérification, faite **par du code** quand c'est possible (zéro token,
+jamais d'erreur d'appréciation) :
+
+- `contains` : chaque ligne attendue doit figurer dans la réponse, sans tenir compte des
+  majuscules ;
+- `regex` : une expression régulière que la réponse doit contenir (une expression qui
+  tourne plus d'une seconde compte comme ratée, au lieu de bloquer l'API) ;
+- `none` : pas de vérification automatique, seul un juge note.
+
+Un passage pose les questions une par une (un GPU local ne fait qu'une chose à la fois), en
+tâche de fond ; la page suit l'avancement. Une question qui ne répond pas dans le délai
+(`NETHERBRAIN_BENCH_ANSWER_TIMEOUT`, 600 s par défaut) compte comme ratée, et le passage
+continue. Un juge peut aussi noter chaque réponse, avec la
+réponse de référence de la question s'il y en a une. Le tableau met les derniers passages côte
+à côte, et surligne en rouge une **régression** : une question réussie au passage précédent du
+même modèle puis ratée, ou une note du juge en baisse de 2 points ou plus. Les résultats
+comptent sur la page `/quality` : la note du juge, sinon la vérification (réussie = 1, ratée = 0).
+Une vérification ratée vaut 0 même si le juge a mis une bonne note : la réponse est fausse.
+Seul le **dernier** résultat de chaque question compte pour un modèle : relancer le banc ne
+double pas son poids.
 
 ## Catalogue des modèles et conseiller
 
