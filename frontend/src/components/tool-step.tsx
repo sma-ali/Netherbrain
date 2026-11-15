@@ -1,28 +1,7 @@
 "use client"
 
-import {
-  Check,
-  ChevronRight,
-  CircleSlash,
-  FilePen,
-  FileText,
-  FolderOpen,
-  FolderTree,
-  GitBranch,
-  GitCommitHorizontal,
-  GitCompare,
-  History,
-  KeyRound,
-  Loader2,
-  MessageSquare,
-  Search,
-  ShieldAlert,
-  SquareTerminal,
-  TriangleAlert,
-  Wrench,
-  type LucideIcon,
-} from "lucide-react"
-import { useState } from "react"
+import { ChevronRight, FolderOpen, KeyRound, MessageSquare, ShieldAlert } from "lucide-react"
+import { useState, type ReactNode } from "react"
 
 import { DiffStats, DiffView } from "@/components/diff-view"
 import { Button } from "@/components/ui/button"
@@ -33,18 +12,19 @@ import { stepDiffs, totalChanges } from "@/lib/diff"
 import { basename } from "@/lib/projects"
 import { cn } from "@/lib/utils"
 
-const ICONS: Record<string, LucideIcon> = {
-  list_files: FolderTree,
-  read_file: FileText,
-  search_files: Search,
-  write_file: FilePen,
-  edit_file: FilePen,
-  run_command: SquareTerminal,
-  git_status: GitBranch,
-  git_diff: GitCompare,
-  git_log: History,
-  git_commit: GitCommitHorizontal,
-  ask_user: MessageSquare,
+// Le nom qu'affiche Claude Code pour chaque outil : un verbe court, plus parlant que read_file.
+const LABELS: Record<string, string> = {
+  list_files: "List",
+  read_file: "Read",
+  search_files: "Search",
+  write_file: "Write",
+  edit_file: "Update",
+  run_command: "Run",
+  git_status: "Git status",
+  git_diff: "Git diff",
+  git_log: "Git log",
+  git_commit: "Commit",
+  ask_user: "Question",
 }
 
 export type ApproveHandler = (callId: string, decision: ToolDecision, answer?: string) => void
@@ -54,29 +34,54 @@ interface ToolStepProps {
   onApprove?: ApproveHandler
 }
 
-/** Un appel d'outil de l'agent : ce qu'il fait, son résultat, ou ce qu'il attend de vous. */
+/** « read_file(src/api.ts) » devient « Read » et « src/api.ts ». */
+export function stepTitle(step: Pick<AgentStep, "name" | "summary">): {
+  label: string
+  target: string
+} {
+  const label = LABELS[step.name] ?? step.name
+  const match = /^[\w-]+\(([\s\S]*)\)$/.exec(step.summary)
+  return { label, target: match ? match[1] : step.summary === step.name ? "" : step.summary }
+}
+
+/** Un appel d'outil de l'agent, sur une ligne comme dans Claude Code ; son résultat en retrait. */
 export function ToolStep({ step, onApprove }: ToolStepProps) {
-  const Icon = ICONS[step.name] ?? Wrench
   const asking = step.status === "asking"
   const diffs = stepDiffs(step)
+  const { label, target } = stepTitle(step)
 
   return (
-    <div className={cn("rounded-lg border px-3 py-2", asking && "border-primary/60 bg-primary/5")}>
-      <div className="flex items-center gap-2">
-        <Icon className="size-4 shrink-0 text-muted-foreground" />
-        <span className="truncate font-mono text-xs">{step.summary}</span>
-        <Status step={step} />
+    <TimelineItem marker={<StatusDot status={step.status} />}>
+      <div className="flex min-w-0 items-baseline gap-1.5 text-sm">
+        <span className="shrink-0 font-semibold">{label}</span>
+        {target && (
+          <span className="truncate font-mono text-xs text-muted-foreground" title={target}>
+            ({target})
+          </span>
+        )}
+        {asking && (
+          <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-primary">
+            {step.kind === "question" ? (
+              <MessageSquare className="size-3.5" />
+            ) : (
+              <ShieldAlert className="size-3.5" />
+            )}
+            {step.kind === "question" ? "Waiting for your answer" : "Needs your permission"}
+          </span>
+        )}
       </div>
 
       {asking && step.kind === "question" ? (
-        <Question step={step} onAnswer={(answer) => onApprove?.(step.id, "answer", answer)} />
+        <Prompt>
+          <Question step={step} onAnswer={(answer) => onApprove?.(step.id, "answer", answer)} />
+        </Prompt>
       ) : asking ? (
-        <>
+        <Prompt>
           {/* Un commit montre son message puis ses fichiers ; une écriture, son seul diff. */}
           {(step.name === "git_commit" || diffs.length === 0) && <Preview step={step} />}
           {diffs.length > 0 && <DiffList diffs={diffs} />}
           <Access step={step} />
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" onClick={() => onApprove?.(step.id, "once")}>
               Allow once
             </Button>
@@ -85,19 +90,72 @@ export function ToolStep({ step, onApprove }: ToolStepProps) {
               <Button size="sm" variant="outline" onClick={() => onApprove?.(step.id, "always")}>
                 {step.folder
                   ? `Open ${basename(step.folder)} for this conversation`
-                  : `Always allow ${step.name}`}
+                  : `Always allow ${LABELS[step.name] ?? step.name}`}
               </Button>
             )}
             <Button size="sm" variant="ghost" onClick={() => onApprove?.(step.id, "deny")}>
               Deny
             </Button>
           </div>
-        </>
+        </Prompt>
+      ) : step.status === "running" ? (
+        <Result>
+          <span className="animate-pulse">Running…</span>
+        </Result>
+      ) : step.status === "denied" ? (
+        <Result>
+          <span>Denied by you</span>
+        </Result>
       ) : diffs.length > 0 && step.status === "done" ? (
         <Changes diffs={diffs} summary={step.output} />
       ) : (
         step.output && <Output text={step.output} failed={step.status !== "done"} />
       )}
+    </TimelineItem>
+  )
+}
+
+/** Une ligne de la chronologie d'une réponse : une puce dans la marge, le contenu à droite. */
+export function TimelineItem({ marker, children }: { marker: ReactNode; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[1.25rem_minmax(0,1fr)]">
+      <span className="flex h-6 items-center">{marker}</span>
+      <div className="min-w-0">{children}</div>
+    </div>
+  )
+}
+
+const DOT: Record<AgentStep["status"], string> = {
+  running: "animate-pulse bg-primary",
+  asking: "animate-pulse bg-amber-500",
+  done: "bg-emerald-500",
+  error: "bg-destructive",
+  denied: "bg-muted-foreground",
+}
+
+function StatusDot({ status }: { status: AgentStep["status"] }) {
+  return <span aria-label={status} className={cn("size-2 rounded-full", DOT[status])} />
+}
+
+/** La demande d'accord, encadrée : c'est le seul endroit où la réponse attend quelque chose. */
+function Prompt({ children }: { children: ReactNode }) {
+  return (
+    <div className="mt-2 rounded-xl border border-primary/50 bg-primary/5 px-3 py-3">
+      {children}
+    </div>
+  )
+}
+
+/** Le résultat d'un appel, sous lui, comme le « ⎿ » de Claude Code. */
+function Result({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("flex min-w-0 gap-2 text-xs text-muted-foreground", className)}>
+      {/* Le coude de Claude Code (⎿), dessiné : peu de polices ont ce caractère. */}
+      <span
+        aria-hidden
+        className="mt-0.5 ml-0.5 h-2 w-2.5 shrink-0 rounded-bl-[3px] border-b border-l border-muted-foreground/60"
+      />
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   )
 }
@@ -128,27 +186,6 @@ function Access({ step }: { step: AgentStep }) {
       )}
     </div>
   )
-}
-
-function Status({ step }: { step: AgentStep }) {
-  if (step.status === "asking") {
-    const question = step.kind === "question"
-    return (
-      <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-primary">
-        {question ? <MessageSquare className="size-3.5" /> : <ShieldAlert className="size-3.5" />}
-        {question ? "Waiting for your answer" : "Needs your permission"}
-      </span>
-    )
-  }
-
-  const badge = {
-    running: <Loader2 className="size-3.5 animate-spin" />,
-    done: <Check className="size-3.5 text-muted-foreground" />,
-    error: <TriangleAlert className="size-3.5 text-destructive" />,
-    denied: <CircleSlash className="size-3.5 text-muted-foreground" />,
-  }[step.status]
-
-  return <span className="ml-auto shrink-0 text-xs text-muted-foreground">{badge}</span>
 }
 
 /** La question de l'agent : une réponse d'un clic, ou la vôtre, tapée à la main. */
@@ -223,18 +260,20 @@ function DiffList({ diffs, className = "mt-2" }: { diffs: FileDiff[]; className?
 /** Une écriture ou un commit fait : son résultat, et les diffs à déplier pour revoir. */
 function Changes({ diffs, summary }: { diffs: FileDiff[]; summary: string }) {
   return (
-    <Collapsible>
-      <CollapsibleTrigger className="group mt-1 flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-        <ChevronRight className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
-        {/* Un commit résume ses fichiers sur plusieurs lignes : la première suffit ici. */}
-        <span className="truncate">{summary.split("\n")[0]}</span>
-        {diffs.length > 1 && <span className="shrink-0">· {diffs.length} files</span>}
-        <DiffStats diff={totalChanges(diffs)} className="ml-1" />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <DiffList diffs={diffs} className="mt-1" />
-      </CollapsibleContent>
-    </Collapsible>
+    <Result>
+      <Collapsible>
+        <CollapsibleTrigger className="group flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+          <ChevronRight className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
+          {/* Un commit résume ses fichiers sur plusieurs lignes : la première suffit ici. */}
+          <span className="truncate">{summary.split("\n")[0]}</span>
+          {diffs.length > 1 && <span className="shrink-0">· {diffs.length} files</span>}
+          <DiffStats diff={totalChanges(diffs)} className="ml-1" />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <DiffList diffs={diffs} className="mt-1" />
+        </CollapsibleContent>
+      </Collapsible>
+    </Result>
   )
 }
 
@@ -242,17 +281,23 @@ function Output({ text, failed }: { text: string; failed: boolean }) {
   const lines = text.split("\n")
 
   return (
-    <Collapsible>
-      <CollapsibleTrigger className="group mt-1 flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-        <ChevronRight className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
-        <span className={cn("truncate", failed && "text-destructive")}>{lines[0]}</span>
-        {lines.length > 1 && <span className="shrink-0">+{lines.length - 1} lines</span>}
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <pre className="mt-1 max-h-64 overflow-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">
-          {text}
-        </pre>
-      </CollapsibleContent>
-    </Collapsible>
+    <Result>
+      <Collapsible>
+        <CollapsibleTrigger className="group flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+          <span className={cn("truncate", failed && "text-destructive")}>{lines[0]}</span>
+          {lines.length > 1 && (
+            <span className="flex shrink-0 items-center">
+              … +{lines.length - 1} lines
+              <ChevronRight className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+            </span>
+          )}
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <pre className="mt-1 max-h-64 overflow-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">
+            {text}
+          </pre>
+        </CollapsibleContent>
+      </Collapsible>
+    </Result>
   )
 }

@@ -110,8 +110,11 @@ export function Composer({
         // Échap, où que soit le focus dans le formulaire (y compris sur le bouton micro) :
         // annule la dictée en cours, sinon arrête la réponse qui s'écrit.
         if (event.key !== "Escape") return
+        // Traité ici : la page n'interrompt pas une seconde fois.
         if (voice.state === "recording") voice.cancel()
         else if (streaming) onStop()
+        else return
+        event.preventDefault()
       }}
       className="rounded-2xl border bg-card/60 transition-colors focus-within:border-ring"
     >

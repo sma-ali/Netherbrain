@@ -90,6 +90,9 @@ export interface AgentStep {
   diffs?: FileDiff[] | null
   // L'ancien format, un seul fichier, des réponses enregistrées avant `diffs`.
   diff?: FileDiff | null
+  // Où l'appel tombe dans le texte de la réponse (sa longueur à ce moment) ; absent des
+  // anciennes réponses, qui montrent alors les outils avant le texte.
+  at?: number | null
 }
 
 // once, always, deny : pour une action ; answer : pour répondre à une question de l'agent.

@@ -246,6 +246,8 @@ async def _run_call(
         "summary": summary,
         "status": state,
         "output": outcome.output,
+        # Où l'appel tombe dans le texte de la réponse : l'interface intercale texte et outils.
+        "at": len(result.content),
     }
     if diffs:
         # Gardé avec la réponse : l'historique montre ce que l'agent a changé.

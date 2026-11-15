@@ -22,10 +22,11 @@ export function Metrics({ metrics }: { metrics: ChatMetrics }) {
   ].filter((item) => item !== false)
 
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {items.map((item) => (
+    <div className="flex flex-wrap items-center font-mono text-[11px] text-muted-foreground">
+      {items.map((item, index) => (
         <Tooltip key={item.hint}>
-          <TooltipTrigger className="rounded-md border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <TooltipTrigger className="rounded px-1 hover:bg-muted hover:text-foreground">
+            {index > 0 && <span className="mr-2 text-muted-foreground/50">·</span>}
             {item.label}
           </TooltipTrigger>
           <TooltipContent>{item.hint}</TooltipContent>

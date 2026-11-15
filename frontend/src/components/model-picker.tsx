@@ -24,6 +24,8 @@ interface ModelPickerProps {
   disabled: boolean
   /** Texte affiché quand aucun modèle n'est sélectionné. */
   placeholder?: string
+  /** Discret, dans la barre d'outils de la zone de saisie. */
+  inline?: boolean
 }
 
 export function ModelPicker({
@@ -34,6 +36,7 @@ export function ModelPicker({
   loading,
   disabled,
   placeholder = "No model",
+  inline = false,
 }: ModelPickerProps) {
   const selected = models.find((model) => modelKey(model) === value)
 
@@ -45,12 +48,25 @@ export function ModelPicker({
       }}
       disabled={disabled || models.length === 0}
     >
-      <SelectTrigger size="sm" aria-label="Model" className="max-w-72 min-w-44 font-mono text-xs">
+      <SelectTrigger
+        size="sm"
+        aria-label="Model"
+        className={cn(
+          "font-mono text-xs",
+          inline
+            ? "h-7 max-w-56 min-w-0 border-transparent bg-transparent px-2 shadow-none hover:bg-accent dark:bg-transparent dark:hover:bg-accent"
+            : "max-w-72 min-w-44",
+        )}
+      >
         <span className="truncate">
           {selected ? selected.id : loading ? "Loading models…" : placeholder}
         </span>
       </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false} align="end" className="min-w-72">
+      <SelectContent
+        alignItemWithTrigger={false}
+        align={inline ? "start" : "end"}
+        className="min-w-72"
+      >
         {providers.map((provider, index) => (
           <Fragment key={provider.name}>
             {index > 0 && <SelectSeparator />}

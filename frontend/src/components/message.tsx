@@ -2,7 +2,6 @@
 
 import {
   BookOpen,
-  BrainCircuit,
   Check,
   ChevronRight,
   Copy,
@@ -11,16 +10,17 @@ import {
   ThumbsUp,
   TriangleAlert,
 } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 
 import { AttachmentChips } from "@/components/attachment-chips"
 import { Metrics } from "@/components/metrics"
-import { ToolStep, type ApproveHandler } from "@/components/tool-step"
+import { TimelineItem, ToolStep, type ApproveHandler } from "@/components/tool-step"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import type { UIMessage } from "@/hooks/use-chat"
 import type { Rating, RatingReason, Source } from "@/lib/api"
+import { timeline } from "@/lib/timeline"
 import { cn } from "@/lib/utils"
 
 export type RateHandler = (messageId: string, rating: Rating | null, reason?: RatingReason) => void
@@ -44,6 +44,8 @@ interface MessageProps {
   onRate?: RateHandler
   /** Garder une de vos questions dans le banc d'essai, pour la rejouer sur d'autres modèles. */
   onAddToBench?: (prompt: string) => void
+  /** D'autres boutons sous la réponse (régénérer…). */
+  actions?: ReactNode
 }
 
 export function Message({
@@ -53,17 +55,21 @@ export function Message({
   onApprove,
   onRate,
   onAddToBench,
+  actions,
 }: MessageProps) {
   if (message.role === "user") {
     return (
-      <div className="group flex flex-col items-end gap-2">
+      <div className="group flex flex-col gap-1.5">
         {message.attachments && message.attachments.length > 0 && (
-          <AttachmentChips items={message.attachments} className="max-w-[85%] justify-end" large />
+          <AttachmentChips items={message.attachments} className="pl-8" large />
         )}
-        <div className="max-w-[85%] rounded-2xl bg-secondary px-4 py-2.5 whitespace-pre-wrap">
-          {message.content}
+        <div className="flex gap-3 rounded-xl border border-border/60 bg-secondary/60 px-3 py-2.5">
+          <span aria-hidden className="font-mono text-primary select-none">
+            ›
+          </span>
+          <div className="min-w-0 flex-1 whitespace-pre-wrap">{message.content}</div>
         </div>
-        <div className="flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+        <div className="flex gap-1 pl-6 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
           <CopyButton text={message.content} label="Copy the message" />
           {onAddToBench && (
             <button
@@ -82,64 +88,139 @@ export function Message({
   }
 
   const thinking = streaming && !message.content
+  const done = !streaming && Boolean(message.content)
 
   return (
-    <div className="flex flex-col gap-2">
-      {showModel && (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <BrainCircuit className="size-4 text-primary" />
-          {message.model && (
-            <>
-              <span className="font-mono">{message.model.id}</span>
-              <span className="text-muted-foreground/70">via {message.model.provider}</span>
-            </>
-          )}
-        </div>
+    <div className="group/answer flex flex-col gap-2">
+      {message.reasoning && (
+        <TimelineItem marker={<Glyph>✻</Glyph>}>
+          <Reasoning text={message.reasoning} active={thinking} />
+        </TimelineItem>
       )}
 
-      {message.reasoning && <Reasoning text={message.reasoning} active={thinking} />}
-
-      {message.steps && message.steps.length > 0 && (
-        <div className="flex flex-col gap-2">
-          {message.steps.map((step) => (
-            <ToolStep key={step.id} step={step} onApprove={onApprove} />
-          ))}
-        </div>
-      )}
-
-      {message.content ? (
-        // react-markdown n'affiche jamais de HTML brut venant du modèle : pas de XSS possible.
-        <div className="markdown">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
-        </div>
-      ) : (
-        thinking && !message.reasoning && <p className="animate-pulse text-muted-foreground">…</p>
+      {timeline(message.content, message.steps).map((entry, index) =>
+        entry.kind === "step" ? (
+          <ToolStep key={entry.step.id} step={entry.step} onApprove={onApprove} />
+        ) : (
+          <TimelineItem
+            key={`text-${index}`}
+            marker={<span className="size-2 rounded-full bg-foreground/80" />}
+          >
+            {/* react-markdown n'affiche jamais de HTML brut venant du modèle : pas de XSS. */}
+            <div className="markdown">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{entry.text}</ReactMarkdown>
+            </div>
+          </TimelineItem>
+        ),
       )}
 
       {message.error && (
-        <p className="flex items-center gap-2 text-sm text-destructive">
-          <TriangleAlert className="size-4 shrink-0" />
-          {message.error}
-        </p>
+        <TimelineItem marker={<span className="size-2 rounded-full bg-destructive" />}>
+          <p className="flex items-center gap-2 text-sm text-destructive">
+            <TriangleAlert className="size-4 shrink-0" />
+            {message.error}
+          </p>
+        </TimelineItem>
       )}
-      {message.stopped && <p className="text-xs text-muted-foreground">Stopped.</p>}
-      {message.sourcesWarning && (
-        <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          <TriangleAlert className="size-3.5 shrink-0" />
-          {message.sourcesWarning}
-        </p>
-      )}
-      {message.sources && message.sources.length > 0 && <Sources sources={message.sources} />}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {message.metrics && <Metrics metrics={message.metrics} />}
-        {!streaming && message.content && <AnswerActions message={message} onRate={onRate} />}
+
+      <div className="flex flex-col gap-1.5 pl-5">
+        {streaming && <Activity message={message} />}
+        {message.stopped && <p className="text-xs text-muted-foreground">Interrupted by you.</p>}
+        {message.sourcesWarning && (
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <TriangleAlert className="size-3.5 shrink-0" />
+            {message.sourcesWarning}
+          </p>
+        )}
+        {message.sources && message.sources.length > 0 && <Sources sources={message.sources} />}
+        {!streaming && (message.metrics || done) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+            {showModel && message.model && (
+              <span className="font-mono text-xs" title={`via ${message.model.provider}`}>
+                {message.model.id}
+              </span>
+            )}
+            {message.metrics && <Metrics metrics={message.metrics} />}
+            {done && (
+              <div className="opacity-60 transition-opacity group-hover/answer:opacity-100 focus-within:opacity-100">
+                <AnswerActions message={message} onRate={onRate} extra={actions} />
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
+function Glyph({ children, spin = false }: { children: ReactNode; spin?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "text-sm leading-none text-primary",
+        spin && "inline-block animate-spin [animation-duration:3s]",
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+/**
+ * Ce que fait le modèle en ce moment, comme la ligne d'état de Claude Code : l'étape, le temps
+ * écoulé, les tokens reçus (estimés : ~4 caractères par token) et comment l'interrompre.
+ */
+function Activity({ message }: { message: UIMessage }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const steps = message.steps ?? []
+  const phase = steps.some((step) => step.status === "asking")
+    ? "Waiting for you"
+    : steps.some((step) => step.status === "running")
+      ? "Working"
+      : message.content
+        ? "Writing"
+        : message.reasoning
+          ? "Thinking"
+          : "Loading the model"
+  const seconds = message.startedAt ? Math.max(0, Math.round((now - message.startedAt) / 1000)) : 0
+  const tokens = Math.round(((message.content?.length ?? 0) + (message.reasoning?.length ?? 0)) / 4)
+
+  return (
+    <p role="status" className="flex items-center gap-2 text-sm">
+      <Glyph spin>✻</Glyph>
+      <span className="font-medium text-primary">{phase}…</span>
+      <span className="font-mono text-xs text-muted-foreground">
+        ({formatElapsed(seconds)}
+        {tokens > 0 && ` · ↓ ${formatTokens(tokens)} tokens`} · esc to interrupt)
+      </span>
+    </p>
+  )
+}
+
+function formatElapsed(seconds: number): string {
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+}
+
+export function formatTokens(tokens: number): string {
+  return tokens < 1000 ? String(tokens) : `${(tokens / 1000).toFixed(1)}k`
+}
+
 /** Copier la réponse, et donner son avis : il compte dans les notes du modèle. */
-function AnswerActions({ message, onRate }: { message: UIMessage; onRate?: RateHandler }) {
+function AnswerActions({
+  message,
+  onRate,
+  extra,
+}: {
+  message: UIMessage
+  onRate?: RateHandler
+  extra?: ReactNode
+}) {
   const [asking, setAsking] = useState(false)
   const canRate = onRate !== undefined && message.serverId !== undefined && message.model
 
@@ -154,6 +235,7 @@ function AnswerActions({ message, onRate }: { message: UIMessage; onRate?: RateH
   return (
     <div className="flex flex-wrap items-center gap-1">
       <CopyButton text={message.content} label="Copy the answer" />
+      {extra}
       {canRate && (
         <>
           <button
@@ -208,7 +290,7 @@ function Reasoning({ text, active }: { text: string; active: boolean }) {
       <CollapsibleTrigger className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ChevronRight className="size-4 transition-transform group-data-panel-open:rotate-90" />
         <span className={active ? "animate-pulse" : undefined}>
-          {active ? "Thinking…" : "Reasoning"}
+          {active ? "Thinking…" : "Thought process"}
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>

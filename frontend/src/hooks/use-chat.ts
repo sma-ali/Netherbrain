@@ -40,6 +40,8 @@ export interface UIMessage {
   serverId?: string
   rating?: Rating | null
   ratingReason?: RatingReason | null
+  // L'heure de la demande (réponse en cours) : la ligne d'activité en tire le temps écoulé.
+  startedAt?: number
 }
 
 export type ChatStatus = "idle" | "streaming"
@@ -124,7 +126,7 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
       setMessages((prev) => [
         ...prev,
         userMessage,
-        { id: assistantId, role: "assistant", content: "", model },
+        { id: assistantId, role: "assistant", content: "", model, startedAt: Date.now() },
       ])
 
       const patchAnswer = (update: (message: UIMessage) => Partial<UIMessage>) =>
@@ -192,6 +194,7 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
                     summary: event.summary,
                     status: "running",
                     output: "",
+                    at: m.content.length,
                   },
                 ],
               }))

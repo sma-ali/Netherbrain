@@ -327,6 +327,8 @@ class AgentStep(BaseModel):
     diffs: list[FileDiff] | None = None
     # L'ancien format, un seul fichier : les réponses enregistrées avant `diffs` le gardent.
     diff: FileDiff | None = None
+    # La longueur du texte de la réponse au moment de l'appel ; absent des anciennes réponses.
+    at: int | None = None
 
 
 class ApprovalRequest(BaseModel):

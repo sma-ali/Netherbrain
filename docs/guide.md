@@ -254,7 +254,13 @@ métriques de chaque modèle.
   `NETHERBRAIN_WHISPER_MAX_BYTES`, 10 Mo), la durée étant mesurée après décodage.
 - **Défilement libre** : pendant qu'une réponse s'écrit, remonter (molette, barre, clavier)
   décroche aussitôt la vue ; « Follow the answer » la recolle, comme redescendre tout en bas.
-- **Échap**, où que soit le focus dans la zone de saisie, arrête la réponse en cours. Chaque message et chaque réponse se copient d'un clic.
+- **Une réponse lisible comme dans Claude Code** : texte et appels d'outils s'intercalent dans
+  l'ordre où ils sont venus, chaque outil sur une ligne (`Read (src/api.ts)`) avec une puce
+  d'état et son résultat en retrait, à déplier. Pendant la réponse, une ligne d'activité dit ce
+  que fait le modèle (chargement, réflexion, outil, écriture, attente de votre accord), depuis
+  combien de temps et combien de tokens sont arrivés. Le modèle se choisit dans la zone de
+  saisie ; dessous, le dossier du projet, sa branche et les raccourcis.
+- **Échap**, où que soit le focus (hors fenêtre ouverte), arrête la réponse en cours. Chaque message et chaque réponse se copient d'un clic.
 - L'agent lance lui-même les vérifications que nomment les consignes du projet (tests, lint)
   après avoir modifié du code, et dit lesquelles il a lancées.
 

@@ -198,6 +198,19 @@ export function Chat() {
   })
   useEffect(() => followConversation(conversationId), [conversationId])
 
+  // Échap interrompt la réponse où que soit le focus, comme dans Claude Code ; une fenêtre
+  // ouverte garde Échap pour se fermer.
+  const interrupt = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || status !== "streaming") return
+    if (document.querySelector("[role=dialog]")) return
+    stop()
+  })
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => interrupt(event)
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
+
   // Le titre de l'onglet : celui de la conversation.
   const title = conversations.items.find((c) => c.id === conversationId)?.title
   useEffect(() => {
@@ -414,18 +427,12 @@ export function Chat() {
           </div>
         )}
 
-        <header className="flex items-center gap-3 border-b px-4 py-2.5">
+        <header className="flex h-12 items-center gap-3 border-b px-4">
           <AppNav compact className="md:hidden" />
-          {project && <ProjectBadge project={project} />}
+          <h1 className="min-w-0 truncate text-sm font-medium">
+            {title ?? (project ? project.name : "New chat")}
+          </h1>
           <div className="ml-auto flex items-center gap-2">
-            <ModelPicker
-              models={models.models}
-              providers={models.providers}
-              value={model ? modelKey(model) : null}
-              onChange={pickModel}
-              loading={models.status === "loading"}
-              disabled={streaming}
-            />
             <Button
               variant="ghost"
               size="icon"
@@ -484,7 +491,7 @@ export function Chat() {
           )}
         </main>
 
-        <footer className="mx-auto w-full max-w-3xl px-4 pb-4">
+        <footer className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 px-4 pb-3">
           <Composer
             onSend={handleSend}
             onDraftChange={setDraft}
@@ -501,22 +508,33 @@ export function Chat() {
               ) : undefined
             }
             toolbar={
-              project && (
-                <button
-                  type="button"
-                  aria-pressed={agentOn}
-                  disabled={!canUseAgent}
-                  onClick={() => setAgent((value) => !value)}
-                  title={agentHint}
-                  className={cn(
-                    "flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50",
-                    agentOn && "border-primary bg-primary/15 text-primary hover:bg-primary/20",
-                  )}
-                >
-                  <Wrench className="size-3.5" />
-                  Agent
-                </button>
-              )
+              <>
+                <ModelPicker
+                  models={models.models}
+                  providers={models.providers}
+                  value={model ? modelKey(model) : null}
+                  onChange={pickModel}
+                  loading={models.status === "loading"}
+                  disabled={streaming}
+                  inline
+                />
+                {project && (
+                  <button
+                    type="button"
+                    aria-pressed={agentOn}
+                    disabled={!canUseAgent}
+                    onClick={() => setAgent((value) => !value)}
+                    title={agentHint}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50",
+                      agentOn && "border-primary bg-primary/15 text-primary hover:bg-primary/20",
+                    )}
+                  >
+                    <Wrench className="size-3.5" />
+                    Agent
+                  </button>
+                )}
+              </>
             }
             placeholder={
               agentOn
@@ -526,18 +544,33 @@ export function Chat() {
                   : undefined
             }
           />
+          <StatusLine project={project} />
         </footer>
       </div>
     </div>
   )
 }
 
-/** Le projet de la conversation, comme l'en-tête de Claude Code : dossier, branche, consignes. */
+/**
+ * Sous la zone de saisie, comme la ligne d'état de Claude Code : le dossier, la branche et les
+ * consignes du projet, puis les raccourcis.
+ */
+function StatusLine({ project }: { project: Project | null }) {
+  return (
+    <div className="flex min-w-0 items-center gap-3 px-2 text-xs text-muted-foreground">
+      {project && <ProjectBadge project={project} />}
+      <span className="ml-auto hidden shrink-0 font-mono sm:inline">
+        ⏎ send · ⇧⏎ new line · esc interrupt
+      </span>
+    </div>
+  )
+}
+
 function ProjectBadge({ project }: { project: Project }) {
   return (
-    <div className="flex min-w-0 items-center gap-3 text-sm">
-      <span className="flex min-w-0 items-center gap-1.5 font-medium" title={project.path}>
-        <Folder className="size-4 shrink-0 text-primary" />
+    <div className="flex min-w-0 items-center gap-3">
+      <span className="flex min-w-0 items-center gap-1.5 text-foreground/80" title={project.path}>
+        <Folder className="size-3.5 shrink-0 text-primary" />
         <span className="truncate">{project.name}</span>
       </span>
       {project.git_branch && (
