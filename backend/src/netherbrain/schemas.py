@@ -261,13 +261,6 @@ class ConversationSummary(BaseModel):
     updated_at: datetime
 
 
-class ConversationMatch(ConversationSummary):
-    """Une conversation trouvée par la recherche, avec le passage qui correspond."""
-
-    # Un extrait du message qui contient la recherche ; None si seul le titre correspond.
-    snippet: str | None = None
-
-
 class RenameConversationRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
 

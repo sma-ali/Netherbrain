@@ -83,7 +83,6 @@ npm run build                # build de production + vérification des types
 | POST    | `/api/chat`   | Streame une réponse sans rien enregistrer                    |
 | GET     | `/api/conversations` | Conversations, de la plus récemment active à la plus ancienne |
 | POST    | `/api/conversations` | Crée une conversation (`{project_id}` facultatif)      |
-| GET     | `/api/conversations/search?q=` | Cherche dans les titres et les messages (30 au plus, avec l'extrait trouvé) |
 | GET     | `/api/conversations/{id}` | Une conversation et ses messages                  |
 | PATCH   | `/api/conversations/{id}` | Renomme une conversation (`{title}`)              |
 | DELETE  | `/api/conversations/{id}` | Supprime une conversation et ses messages         |

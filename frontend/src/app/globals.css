@@ -181,3 +181,14 @@
     @apply border-border;
   }
 }
+
+/* La recherche dans la conversation (Ctrl+F) : tous les passages trouvés, et le courant. */
+::highlight(find-match) {
+  background-color: color-mix(in oklab, var(--primary) 40%, transparent);
+  color: var(--foreground);
+}
+
+::highlight(find-current) {
+  background-color: oklch(0.82 0.16 80);
+  color: oklch(0.2 0 0);
+}
