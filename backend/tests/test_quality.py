@@ -137,3 +137,14 @@ def test_judge_scores_count_like_ratings():
 def test_a_task_needs_three_signals_to_get_a_score():
     [model] = summarize([AnswerRow("ollama", "m", "code", rating=1)] * 2)
     assert model.tasks["code"].score is None
+
+
+def test_an_agent_task_that_fails_at_once_counts_as_given_up(client, workspace, use_providers):
+    use_providers(FakeProvider(fail=True))
+    conversation_id, _ = make_project(client, workspace, {"app.py": "print(1)\n"})
+
+    ask(client, conversation_id, "Lis le fichier")
+
+    [model] = client.get("/api/quality/models").json()
+    assert model["agent"]["runs"] == 1
+    assert model["agent"]["failed_runs"] == 1

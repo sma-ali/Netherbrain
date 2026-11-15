@@ -102,13 +102,18 @@ async def start_run(
     if ACTIVE:
         # Un GPU local ne fait qu'une chose à la fois : deux passages fausseraient les mesures.
         raise HTTPException(status_code=409, detail="A bench run is already in progress")
-    if await session.scalar(select(BenchCase.id).limit(1)) is None:
-        raise HTTPException(status_code=400, detail="Add a question to the bench first")
-
-    run = BenchRun(**request.model_dump())
-    session.add(run)
-    await session.commit()
-    ACTIVE.add(run.id)  # tout de suite : un second clic reçoit 409
+    # Réservé avant le moindre `await` : deux clics simultanés ne lancent pas deux passages.
+    reservation = uuid.uuid7()
+    ACTIVE.add(reservation)
+    try:
+        if await session.scalar(select(BenchCase.id).limit(1)) is None:
+            raise HTTPException(status_code=400, detail="Add a question to the bench first")
+        run = BenchRun(**request.model_dump())
+        session.add(run)
+        await session.commit()
+        ACTIVE.add(run.id)
+    finally:
+        ACTIVE.discard(reservation)
     background.add_task(
         run_bench,
         run.id,
@@ -116,6 +121,7 @@ async def start_run(
         provider,
         referee,
         judge_timeout=settings.judge_timeout,
+        answer_timeout=settings.bench_answer_timeout,
     )
     # Un passage neuf n'a pas encore de résultats (et la relation n'est pas chargée).
     fields = BenchRunOut.model_fields.keys() - {"results"}

@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     advisor_timeout: float = 60
     # Le temps laissé au juge pour lire et noter les réponses (un modèle local peut réfléchir).
     judge_timeout: float = 600
+    # Le temps laissé à un modèle pour répondre à une question du banc.
+    bench_answer_timeout: float = 600
     # La VRAM de la carte graphique, pour savoir quels modèles locaux y tiennent.
     gpu_vram_gb: float = 16
 
@@ -99,8 +101,10 @@ class Settings(BaseSettings):
     # Sur le processeur par défaut : la VRAM reste aux modèles de langage.
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
-    # Au-delà, l'enregistrement est refusé (un oubli de micro ouvert, par exemple).
-    whisper_max_bytes: int = 25_000_000
+    # Au-delà, l'enregistrement est refusé (un oubli de micro ouvert, par exemple). La durée
+    # compte plus que la taille : quelques Mo d'audio compressé peuvent faire des heures.
+    whisper_max_bytes: int = 10_000_000
+    whisper_max_seconds: float = 300
 
     cors_origins: list[str] = ["http://localhost:3000"]
 

@@ -1,10 +1,10 @@
 """Contrats de données partagés par la couche API et les fournisseurs."""
 
-import re
 import uuid
 from datetime import datetime
 from typing import Any, Literal, Self
 
+import regex
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -541,8 +541,8 @@ class BenchCaseIn(BaseModel):
             raise ValueError("This check needs a value")
         if self.check_kind == "regex":
             try:
-                re.compile(self.check_value or "")
-            except re.error as exc:
+                regex.compile(self.check_value or "")
+            except regex.error as exc:
                 raise ValueError(f"Invalid regular expression: {exc}") from exc
         return self
 

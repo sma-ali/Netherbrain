@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
@@ -20,7 +21,10 @@ from netherbrain.schemas import (
 )
 
 # Les capacités lues dans la fiche détaillée des modèles, par (adresse d'Ollama, empreinte).
-_SHOWN_CAPABILITIES: dict[tuple[str, str | None], list[str]] = {}
+_SHOWN_CAPABILITIES: dict[tuple[str, str], list[str]] = {}
+# Les fiches illisibles, et quand : redemandées au plus toutes les SHOW_RETRY_S secondes.
+_SHOW_FAILED: dict[tuple[str, str], float] = {}
+SHOW_RETRY_S = 300
 
 
 class OllamaProvider(OpenAICompatibleProvider):
@@ -87,10 +91,17 @@ class OllamaProvider(OpenAICompatibleProvider):
         outils et réfléchit : sans elle, le mode agent lui serait refusé à tort. La fiche ne
         change qu'avec le modèle : elle est gardée en mémoire par empreinte (digest).
         """
+        now = time.monotonic()
+
+        def key(raw: dict[str, Any]) -> tuple[str, str]:
+            # L'empreinte change avec le modèle ; à défaut, son nom.
+            return self._native_url, raw.get("digest") or raw.get("name") or ""
+
         missing = [
             raw
             for raw in models
-            if (self._native_url, raw.get("digest")) not in _SHOWN_CAPABILITIES
+            if key(raw) not in _SHOWN_CAPABILITIES
+            and now - _SHOW_FAILED.get(key(raw), -SHOW_RETRY_S) >= SHOW_RETRY_S
         ]
         if missing:
             async with httpx.AsyncClient(timeout=5, transport=self._transport) as client:
@@ -102,10 +113,14 @@ class OllamaProvider(OpenAICompatibleProvider):
                 )
             for raw, show in zip(missing, shown, strict=True):
                 capabilities = show.get("capabilities")
-                if raw.get("digest") and isinstance(capabilities, list):
-                    _SHOWN_CAPABILITIES[(self._native_url, raw["digest"])] = capabilities
+                if isinstance(capabilities, list):
+                    _SHOWN_CAPABILITIES[key(raw)] = capabilities
+                else:
+                    # Fiche illisible : on s'en passe un moment, sans la redemander à chaque
+                    # appel (le garde-fou du chat liste les modèles à chaque pause de frappe).
+                    _SHOW_FAILED[key(raw)] = now
         for raw in models:
-            extra = _SHOWN_CAPABILITIES.get((self._native_url, raw.get("digest")), [])
+            extra = _SHOWN_CAPABILITIES.get(key(raw), [])
             raw["capabilities"] = list(dict.fromkeys([*(raw.get("capabilities") or []), *extra]))
 
     async def list_models(self) -> list[str]:

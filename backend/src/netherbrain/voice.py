@@ -10,6 +10,9 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+# La fréquence que Whisper attend.
+SAMPLE_RATE = 16_000
+
 
 class Transcriber(Protocol):
     def transcribe(self, audio: bytes, language: str | None = None) -> Transcript: ...
@@ -26,6 +29,18 @@ class VoiceUnavailableError(Exception):
     """La dépendance facultative « voice » n'est pas installée."""
 
 
+class VoiceModelError(Exception):
+    """Le modèle Whisper n'a pas pu être chargé (premier téléchargement impossible…)."""
+
+
+class RecordingTooLongError(Exception):
+    """L'enregistrement dépasse la durée autorisée."""
+
+
+class UnreadableRecordingError(Exception):
+    """L'audio ne se décode pas (format inconnu, enregistrement coupé)."""
+
+
 def voice_installed() -> bool:
     try:
         import faster_whisper  # noqa: F401
@@ -37,8 +52,11 @@ def voice_installed() -> bool:
 class WhisperTranscriber:
     """faster-whisper, chargé au premier usage ; un seul appel à la fois (il occupe le CPU)."""
 
-    def __init__(self, model: str, device: str, compute_type: str) -> None:
+    def __init__(
+        self, model: str, device: str, compute_type: str, max_seconds: float = 300
+    ) -> None:
         self.model_name = model
+        self._max_seconds = max_seconds
         self._device = device
         self._compute_type = compute_type
         self._model: Any = None
@@ -47,9 +65,19 @@ class WhisperTranscriber:
     def transcribe(self, audio: bytes, language: str | None = None) -> Transcript:
         with self._lock:
             model = self._load()
+            from faster_whisper import decode_audio
+
+            # Décoder d'abord, pour connaître la durée : quelques Mo d'audio très compressé
+            # peuvent faire des heures, que Whisper mettrait des heures à transcrire.
+            try:
+                samples = decode_audio(io.BytesIO(audio), sampling_rate=SAMPLE_RATE)
+            except Exception as exc:
+                raise UnreadableRecordingError(str(exc) or type(exc).__name__) from exc
+            if len(samples) / SAMPLE_RATE > self._max_seconds:
+                raise RecordingTooLongError(f"Recordings are limited to {self._max_seconds:g} s")
             # vad_filter : saute les silences (début et fin d'enregistrement, pauses).
             segments, info = model.transcribe(
-                io.BytesIO(audio), language=language, vad_filter=True, beam_size=5
+                samples, language=language, vad_filter=True, beam_size=5
             )
             text = " ".join(segment.text.strip() for segment in segments).strip()
             return Transcript(text=text, language=info.language, duration_s=info.duration)
@@ -62,7 +90,12 @@ class WhisperTranscriber:
                 raise VoiceUnavailableError(
                     "Voice input is not installed: uv sync --extra voice"
                 ) from exc
-            self._model = WhisperModel(
-                self.model_name, device=self._device, compute_type=self._compute_type
-            )
+            try:
+                self._model = WhisperModel(
+                    self.model_name, device=self._device, compute_type=self._compute_type
+                )
+            except Exception as exc:
+                raise VoiceModelError(
+                    f"The Whisper model {self.model_name} could not be loaded: {exc}"
+                ) from exc
         return self._model

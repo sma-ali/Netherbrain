@@ -4,7 +4,13 @@ import pytest
 
 from netherbrain.api.voice import get_transcriber
 from netherbrain.main import app
-from netherbrain.voice import Transcript, VoiceUnavailableError
+from netherbrain.voice import (
+    RecordingTooLongError,
+    Transcript,
+    UnreadableRecordingError,
+    VoiceModelError,
+    VoiceUnavailableError,
+)
 
 
 class FakeTranscriber:
@@ -63,9 +69,18 @@ def test_a_missing_install_says_how_to_add_it(client, transcriber):
     assert "--extra voice" in response.json()["detail"]
 
 
-def test_an_unreadable_recording_is_a_422(client, transcriber):
-    transcriber(FakeTranscriber(ValueError("invalid data")))
-    assert send(client).status_code == 422
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (UnreadableRecordingError("invalid data"), 422),
+        (RecordingTooLongError("Recordings are limited to 300 s"), 413),
+        # Le premier téléchargement du modèle a échoué : ce n'est pas la faute de l'audio.
+        (VoiceModelError("The Whisper model small could not be loaded"), 503),
+    ],
+)
+def test_each_failure_says_what_went_wrong(client, transcriber, error, code):
+    transcriber(FakeTranscriber(error))
+    assert send(client).status_code == code
 
 
 def test_the_status_names_the_model(client):

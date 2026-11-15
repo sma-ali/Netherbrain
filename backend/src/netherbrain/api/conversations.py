@@ -309,7 +309,7 @@ async def save_answer(
     task: str | None = None,
 ) -> None:
     metrics = result.metrics
-    if result.steps or (request.agent and metrics is not None):
+    if request.agent:
         # Les traces de l'agent, comptées une fois pour toutes : elles notent sa fiabilité.
         statuses = [step.get("status") for step in result.steps]
         metrics = {

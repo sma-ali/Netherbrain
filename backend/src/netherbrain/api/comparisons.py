@@ -142,6 +142,10 @@ async def judge_comparison(
     if len(answered) < 2:
         raise HTTPException(status_code=409, detail="At least two answers are needed to judge")
 
+    # Clore la transaction de lecture : le juge peut prendre des minutes, une connexion
+    # « idle in transaction » tout ce temps épuiserait le pool. Les objets restent utilisables
+    # (expire_on_commit=False) et la session rouvre une transaction pour l'écriture.
+    await session.commit()
     try:
         async with asyncio.timeout(settings.judge_timeout):
             grades, best, summary = await judge(

@@ -537,20 +537,31 @@ async def _bench_rows(session: AsyncSession) -> list[AnswerRow]:
             BenchRun.model,
             BenchRun.judge_provider,
             BenchRun.judge_model,
+            BenchCase.id,
             BenchCase.task,
             BenchResult.judge_score,
             BenchResult.passed,
         )
         .join(BenchRun, BenchRun.id == BenchResult.run_id)
         .join(BenchCase, BenchCase.id == BenchResult.case_id)
+        # Le plus récent d'abord : seul le dernier résultat d'une question par modèle compte.
+        .order_by(BenchRun.created_at.desc())
     )
     signals = []
-    for provider, model, judge_provider, judge_model, task, score, passed in rows:
+    seen: set[tuple[str, str, uuid.UUID]] = set()
+    for provider, model, judge_provider, judge_model, case_id, task, score, passed in rows:
+        # Rejouer dix fois le banc ne doit pas peser dix fois face à vos avis.
+        if (provider, model, case_id) in seen:
+            continue
+        seen.add((provider, model, case_id))
         self_judged = (judge_provider, judge_model) == (provider, model)
-        if score is not None and not self_judged:
+        # La vérification par du code fait foi : une réponse qui la rate vaut 0, même bien notée.
+        if passed is False:
+            signal = 0.0
+        elif score is not None and not self_judged:
             signal = (score - 1) / 9
-        elif passed is not None:
-            signal = 1.0 if passed else 0.0
+        elif passed is True:
+            signal = 1.0
         else:
             continue
         signals.append(AnswerRow(provider, model, task, judge=signal))

@@ -135,3 +135,34 @@ def test_a_run_can_be_deleted(client, use_providers):
 
     assert client.delete(f"/api/bench/runs/{run_id}").status_code == 204
     assert client.get("/api/bench").json()["runs"] == []
+
+
+def test_an_exploding_regex_fails_instead_of_freezing_the_api():
+    # Retours arrière en cascade : sans délai, ce test ne finirait pas.
+    assert check_answer("regex", r"(x+x+)+y", "x" * 30_000) is False
+
+
+def test_running_the_bench_again_does_not_count_twice(client, use_providers):
+    use_providers(FakeProvider(events=[TokenEvent(content="Paris")]))
+    for _ in range(3):
+        add_case(client, check_kind="contains", check_value="Paris")
+
+    start(client)
+    ACTIVE.clear()
+    start(client)
+
+    [model] = client.get("/api/quality/models").json()
+    assert model["tasks"]["chat"]["judged"] == 3
+
+
+def test_a_failed_check_outweighs_a_kind_judge(client, use_providers):
+    use_providers(
+        FakeProvider(events=[TokenEvent(content="Lyon")]),
+        FakeProvider("referee", json_reply=GRADE),
+    )
+    add_case(client, check_kind="contains", check_value="Paris")
+
+    start(client, judge_provider="referee", judge_model="referee-model")
+
+    [model] = client.get("/api/quality/models").json()
+    assert model["tasks"]["chat"]["judge_avg"] == 0.0
