@@ -66,6 +66,51 @@ class ModelStats(BaseModel):
     avg_tokens_per_second: float | None = None
 
 
+class TaskQuality(BaseModel):
+    """Ce qu'on sait d'un modèle sur un type de tâche, d'après vos avis et le juge."""
+
+    answers: int
+    up: int = 0
+    down: int = 0
+    judged: int = 0
+    judge_avg: float | None = None
+    # De 0 à 1 ; None tant qu'il y a trop peu d'avis pour conclure.
+    score: float | None = None
+
+
+class AgentQuality(BaseModel):
+    """La fiabilité d'un modèle en mode agent, d'après les traces de ses outils."""
+
+    runs: int
+    failed_runs: int = 0
+    tool_calls: int = 0
+    tool_errors: int = 0
+    tool_denied: int = 0
+
+
+class ModelQuality(BaseModel):
+    provider: str
+    model: str
+    answers: int
+    rated_up: int = 0
+    rated_down: int = 0
+    # Les raisons des 👎, et combien de fois chacune.
+    reasons: dict[str, int] = Field(default_factory=dict)
+    tasks: dict[str, TaskQuality] = Field(default_factory=dict)
+    agent: AgentQuality | None = None
+    avg_tokens_per_second: float | None = None
+
+
+RatingReason = Literal["wrong", "slow", "off_topic", "made_up", "incomplete"]
+
+
+class RateMessageRequest(BaseModel):
+    """L'avis sur une réponse : 1, -1, ou None pour le retirer."""
+
+    rating: Literal[1, -1] | None
+    reason: RatingReason | None = None
+
+
 class ModelCard(BaseModel):
     """La fiche d'un modèle dans le catalogue."""
 
@@ -289,6 +334,9 @@ class StoredMessage(BaseModel):
     sources: list[Source] | None = None
     # Les outils utilisés par l'agent pour produire cette réponse.
     steps: list[AgentStep] | None = None
+    task: str | None = None
+    rating: int | None = None
+    rating_reason: str | None = None
     # Les fichiers joints à ce message (messages de l'utilisateur).
     attachments: list[AttachmentInfo] = Field(default_factory=list)
     created_at: datetime

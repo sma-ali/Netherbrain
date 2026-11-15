@@ -16,6 +16,7 @@ from netherbrain.api import (
     conversations,
     health,
     projects,
+    quality,
     workspace,
 )
 from netherbrain.api.deps import get_engine
@@ -62,6 +63,7 @@ def create_app() -> FastAPI:
     app.include_router(advisor.router)
     app.include_router(projects.router)
     app.include_router(workspace.router)
+    app.include_router(quality.router)
     return app
 
 

@@ -96,6 +96,8 @@ export interface AgentStep {
 export type ToolDecision = "once" | "always" | "deny" | "answer"
 
 export type ChatEvent =
+  // L'identifiant sous lequel la réponse sera enregistrée : de quoi la noter tout de suite.
+  | { type: "start"; messageId: string }
   | { type: "sources"; sources: Source[]; warning: string | null }
   | { type: "reasoning"; content: string }
   | { type: "token"; content: string }
@@ -181,9 +183,70 @@ export interface StoredMessage {
   sources: Source[] | null
   // Les outils utilisés par l'agent pour produire cette réponse.
   steps: AgentStep[] | null
+  // Le type de tâche de la question, et votre avis sur la réponse.
+  task?: string | null
+  rating?: Rating | null
+  rating_reason?: RatingReason | null
   // Les fichiers joints à ce message (messages de l'utilisateur).
   attachments: AttachmentInfo[]
   created_at: string
+}
+
+export type Rating = 1 | -1
+export type RatingReason = "wrong" | "slow" | "off_topic" | "made_up" | "incomplete"
+
+/** Votre avis sur une réponse ; `rating` à null le retire. */
+export async function rateMessage(
+  conversationId: string,
+  messageId: string,
+  rating: Rating | null,
+  reason: RatingReason | null = null,
+): Promise<StoredMessage> {
+  const response = await request(
+    `/api/conversations/${conversationId}/messages/${messageId}/rating`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rating, reason }),
+    },
+  )
+  return response.json()
+}
+
+// --- Qualité mesurée ---
+
+export interface TaskQuality {
+  answers: number
+  up: number
+  down: number
+  judged: number
+  judge_avg: number | null
+  score: number | null
+}
+
+export interface AgentQuality {
+  runs: number
+  failed_runs: number
+  tool_calls: number
+  tool_errors: number
+  tool_denied: number
+}
+
+export interface ModelQuality {
+  provider: string
+  model: string
+  answers: number
+  rated_up: number
+  rated_down: number
+  reasons: Partial<Record<RatingReason, number>>
+  tasks: Record<string, TaskQuality>
+  agent: AgentQuality | null
+  avg_tokens_per_second: number | null
+}
+
+export async function fetchModelsQuality(signal?: AbortSignal): Promise<ModelQuality[]> {
+  const response = await request("/api/quality/models", { signal })
+  return response.json()
 }
 
 export interface ConversationDetail extends ConversationSummary {
@@ -441,7 +504,9 @@ export const attachmentUrl = (conversationId: string, id: string) =>
   `${API_URL}/api/conversations/${conversationId}/attachments/${id}/content`
 
 export async function deleteAttachment(conversationId: string, id: string): Promise<void> {
-  await request(`/api/conversations/${conversationId}/attachments/${id}`, { method: "DELETE" })
+  await request(`/api/conversations/${conversationId}/attachments/${id}`, {
+    method: "DELETE",
+  })
 }
 
 // --- Projets ---
@@ -573,7 +638,9 @@ export async function fetchBenchmarksStatus(signal?: AbortSignal): Promise<Bench
 
 /** Met à jour les benchmarks en ligne tout de suite. */
 export async function syncBenchmarks(): Promise<BenchmarksStatus> {
-  const response = await request("/api/advisor/benchmarks/sync", { method: "POST" })
+  const response = await request("/api/advisor/benchmarks/sync", {
+    method: "POST",
+  })
   return response.json()
 }
 
@@ -627,6 +694,8 @@ async function* readEvents(response: Response): AsyncGenerator<ChatEvent> {
 function toChatEvent({ event, data }: SSEMessage): ChatEvent | null {
   const payload = JSON.parse(data)
   switch (event) {
+    case "start":
+      return { type: "start", messageId: payload.message_id }
     case "sources":
       return {
         type: "sources",

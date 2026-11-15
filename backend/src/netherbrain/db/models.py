@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     LargeBinary,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -106,6 +107,13 @@ class Message(Base):
     steps: Mapped[list[dict[str, Any]] | None] = mapped_column(
         JSON().with_variant(JSONB(), "postgresql")
     )
+    # Le type de tâche de la question (code, writing…), deviné par mots-clés à l'envoi : il
+    # range les avis et les mesures de chaque modèle par usage.
+    task: Mapped[str | None] = mapped_column(String(32))
+    # L'avis de l'utilisateur sur la réponse : 1 (bonne), -1 (mauvaise), None (pas d'avis).
+    rating: Mapped[int | None] = mapped_column(SmallInteger)
+    # Pourquoi elle est mauvaise : wrong, slow, off_topic, made_up, incomplete.
+    rating_reason: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages", lazy="raise")

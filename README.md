@@ -33,6 +33,7 @@ Développement en cours. Jalon actuel : **un agent de code sûr et lisible**.
 - [x] Une adresse par conversation (`/c/<id>`) : rechargement, favoris, précédent / suivant
 - [x] Git pour l'agent : état, diff, historique, et commits sur autorisation, avec le diff de chaque fichier
 - [x] Fournisseur llama.cpp : les modèles locaux qu'Ollama ne sait pas lire (GGUF ternaires…)
+- [x] Avis 👍/👎 sur chaque réponse et fiabilité de l'agent, notés par modèle et par type de tâche (`/quality`)
 
 ## Architecture
 
@@ -361,6 +362,21 @@ Le délai avant le premier token d'un modèle local inclut son chargement en VRA
 Chaque comparaison est enregistrée : on la retrouve dans l'historique, avec la réponse et les
 métriques de chaque modèle.
 
+## Qualité mesurée
+
+Sous chaque réponse : copier, 👍 ou 👎. Un 👎 propose d'en dire la raison en un clic
+(fausse, inventée, incomplète, hors sujet, trop lente). Chaque réponse est rangée par **type de
+tâche** (code, rédaction, résumé…), deviné par mots-clés à l'envoi, sans appeler de modèle ; en
+mode agent, c'est « agent ».
+
+En mode agent, les traces des outils sont comptées à l'enregistrement de la réponse : appels,
+appels en erreur (un `edit_file` qui ne trouve pas son texte, un fichier absent…), refus de votre
+part (qui ne comptent pas contre le modèle) et tâches abandonnées.
+
+La page `/quality` rassemble tout par modèle. À partir de 3 signaux sur un type de tâche, le
+modèle y reçoit une note de 0 à 100 %, lissée (deux 👍 ne font pas 100 %) : `(👍 + 1) / (avis + 2)`.
+Les notes du juge s'y ajoutent comme autant d'avis.
+
 ## Catalogue des modèles et conseiller
 
 La page `/models` s'ouvre sur un **conseiller** : on décrit en une phrase ce qu'on veut faire
@@ -421,6 +437,8 @@ ou en sélectionner plusieurs pour les comparer.
 | POST    | `/api/projects/{id}/folders` | Lie un dossier au projet (`{path}`), ouvert à l'agent dans toutes ses conversations |
 | DELETE  | `/api/projects/{id}/folders?path=` | Délie un dossier (le dossier n'est pas touché) |
 | GET     | `/api/workspace/directories?path=` | Sous-dossiers du dossier personnel, pour choisir un projet |
+| PUT     | `/api/conversations/{id}/messages/{message_id}/rating` | Votre avis sur une réponse (`{rating: 1 \| -1 \| null, reason}`) |
+| GET     | `/api/quality/models` | Avis, notes par tâche et fiabilité de l'agent, par modèle |
 | GET     | `/api/catalog` | Fiches des modèles (taille, contexte, capacités) et mesures réelles |
 | POST    | `/api/advisor/recommend` | Recommande des modèles pour une demande (`{query}`), avec leurs raisons |
 | GET     | `/api/advisor/benchmarks` | État des benchmarks en ligne : configurés, nombre de modèles, date |

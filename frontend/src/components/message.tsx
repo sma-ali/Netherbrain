@@ -1,6 +1,16 @@
 "use client"
 
-import { BookOpen, BrainCircuit, ChevronRight, TriangleAlert } from "lucide-react"
+import {
+  BookOpen,
+  BrainCircuit,
+  Check,
+  ChevronRight,
+  Copy,
+  ThumbsDown,
+  ThumbsUp,
+  TriangleAlert,
+} from "lucide-react"
+import { useState } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 
@@ -9,7 +19,18 @@ import { Metrics } from "@/components/metrics"
 import { ToolStep, type ApproveHandler } from "@/components/tool-step"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import type { UIMessage } from "@/hooks/use-chat"
-import type { Source } from "@/lib/api"
+import type { Rating, RatingReason, Source } from "@/lib/api"
+import { cn } from "@/lib/utils"
+
+export type RateHandler = (messageId: string, rating: Rating | null, reason?: RatingReason) => void
+
+const REASONS: { value: RatingReason; label: string }[] = [
+  { value: "wrong", label: "Wrong" },
+  { value: "made_up", label: "Made things up" },
+  { value: "incomplete", label: "Incomplete" },
+  { value: "off_topic", label: "Off topic" },
+  { value: "slow", label: "Too slow" },
+]
 
 interface MessageProps {
   message: UIMessage
@@ -18,9 +39,11 @@ interface MessageProps {
   showModel?: boolean
   /** Réponse à l'agent : autorisation, ou réponse à sa question. */
   onApprove?: ApproveHandler
+  /** Votre avis sur la réponse : sans lui, pas de boutons 👍/👎. */
+  onRate?: RateHandler
 }
 
-export function Message({ message, streaming, showModel = true, onApprove }: MessageProps) {
+export function Message({ message, streaming, showModel = true, onApprove, onRate }: MessageProps) {
   if (message.role === "user") {
     return (
       <div className="flex flex-col items-end gap-2">
@@ -83,7 +106,86 @@ export function Message({ message, streaming, showModel = true, onApprove }: Mes
         </p>
       )}
       {message.sources && message.sources.length > 0 && <Sources sources={message.sources} />}
-      {message.metrics && <Metrics metrics={message.metrics} />}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {message.metrics && <Metrics metrics={message.metrics} />}
+        {!streaming && message.content && <AnswerActions message={message} onRate={onRate} />}
+      </div>
+    </div>
+  )
+}
+
+/** Copier la réponse, et donner son avis : il compte dans les notes du modèle. */
+function AnswerActions({ message, onRate }: { message: UIMessage; onRate?: RateHandler }) {
+  const [copied, setCopied] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const canRate = onRate !== undefined && message.serverId !== undefined && message.model
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // Presse-papiers refusé (page non sécurisée) : rien à faire.
+    }
+  }
+  const thumb = (rating: Rating) => {
+    const cleared = message.rating === rating
+    onRate?.(message.id, cleared ? null : rating)
+    // Une mauvaise réponse : on propose d'en dire la raison, en un clic et sans obligation.
+    setAsking(rating === -1 && !cleared)
+  }
+
+  const button = "rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <button type="button" className={button} onClick={copy} title="Copy the answer">
+        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      </button>
+      {canRate && (
+        <>
+          <button
+            type="button"
+            className={cn(button, message.rating === 1 && "text-primary")}
+            onClick={() => thumb(1)}
+            aria-pressed={message.rating === 1}
+            title="Good answer"
+          >
+            <ThumbsUp className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            className={cn(button, message.rating === -1 && "text-destructive")}
+            onClick={() => thumb(-1)}
+            aria-pressed={message.rating === -1}
+            title="Bad answer"
+          >
+            <ThumbsDown className="size-3.5" />
+          </button>
+          {message.rating === -1 && asking && (
+            <span className="flex flex-wrap gap-1">
+              {REASONS.map((reason) => (
+                <button
+                  key={reason.value}
+                  type="button"
+                  onClick={() => {
+                    onRate?.(message.id, -1, reason.value)
+                    setAsking(false)
+                  }}
+                  className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  {reason.label}
+                </button>
+              ))}
+            </span>
+          )}
+          {message.rating === -1 && !asking && message.ratingReason && (
+            <span className="text-xs text-muted-foreground">
+              {REASONS.find((reason) => reason.value === message.ratingReason)?.label}
+            </span>
+          )}
+        </>
+      )}
     </div>
   )
 }

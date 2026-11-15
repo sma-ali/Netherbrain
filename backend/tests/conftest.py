@@ -230,10 +230,16 @@ def approvals() -> ApprovalRegistry:
     return registry
 
 
-def parse_sse(body: str) -> list[tuple[str, dict]]:
-    """Transforme un corps SSE brut en liste de paires (événement, données)."""
+def parse_sse(body: str, *, keep_start: bool = False) -> list[tuple[str, dict]]:
+    """Transforme un corps SSE brut en liste de paires (événement, données).
+
+    L'événement `start` (l'identifiant de la réponse, en tête de chaque stream de
+    conversation) est retiré, sauf avec `keep_start` : seuls ses propres tests le regardent.
+    """
     events = []
     for block in body.strip().split("\n\n"):
         lines = dict(line.split(": ", 1) for line in block.splitlines())
+        if lines["event"] == "start" and not keep_start:
+            continue
         events.append((lines["event"], json.loads(lines["data"])))
     return events

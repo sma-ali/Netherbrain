@@ -48,11 +48,21 @@ export function Chat() {
   const conversations = useSavedList(listConversations, deleteConversation)
   // On enregistre tant que l'historique répond. S'il est indisponible, le chat continue
   // de fonctionner sans rien enregistrer (dégradation gracieuse).
-  const { conversationId, messages, status, send, stop, open, reset, approve, ensureConversation } =
-    useChat({
-      persist: conversations.status !== "error",
-      onSaved: conversations.refresh,
-    })
+  const {
+    conversationId,
+    messages,
+    status,
+    send,
+    stop,
+    open,
+    reset,
+    approve,
+    rate,
+    ensureConversation,
+  } = useChat({
+    persist: conversations.status !== "error",
+    onSaved: conversations.refresh,
+  })
 
   const projects = useSavedList(listProjects, deleteProject)
   // Le projet de la conversation affichée, ou celui d'une nouvelle conversation.
@@ -407,6 +417,7 @@ export function Chat() {
                   message={message}
                   streaming={streaming && index === messages.length - 1}
                   onApprove={approve}
+                  onRate={rate}
                 />
               ))
             )}

@@ -21,6 +21,7 @@ from netherbrain.db.models import (
     Project,
     utcnow,
 )
+from netherbrain.quality.stats import AnswerRow
 from netherbrain.rag.chunking import Chunk
 from netherbrain.rag.embeddings import cosine_similarity
 from netherbrain.schemas import ModelStats, Source
@@ -460,3 +461,37 @@ class BenchmarkRepository:
         return await self._session.scalar(
             select(func.max(ModelBenchmark.fetched_at)).where(ModelBenchmark.source == source)
         )
+
+
+async def answer_rows(session: AsyncSession) -> list[AnswerRow]:
+    """Les réponses du chat, réduites à ce qui sert à noter les modèles (sans leur texte)."""
+    rows = await session.execute(
+        select(
+            Message.provider,
+            Message.model,
+            Message.task,
+            Message.rating,
+            Message.rating_reason,
+            Message.error,
+            Message.metrics["tool_calls"].as_integer(),
+            Message.metrics["tool_errors"].as_integer(),
+            Message.metrics["tool_denied"].as_integer(),
+            Message.metrics["tokens_per_second"].as_float(),
+        ).where(Message.role == "assistant", Message.provider.is_not(None))
+    )
+    return [
+        AnswerRow(
+            provider=provider,
+            model=model,
+            task=task,
+            rating=rating,
+            reason=reason,
+            agent=calls is not None,
+            tool_calls=calls or 0,
+            tool_errors=errors or 0,
+            tool_denied=denied or 0,
+            failed=calls is not None and error is not None,
+            tokens_per_second=tps,
+        )
+        for provider, model, task, rating, reason, error, calls, errors, denied, tps in rows
+    ]
