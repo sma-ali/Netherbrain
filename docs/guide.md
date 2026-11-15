@@ -264,7 +264,7 @@ métriques de chaque modèle.
   comme dans Claude Code, sans être envoyé : on peut le relire, puis Entrée. Le curseur se place
   juste après le texte dicté, si bien qu'une deuxième dictée reprend à la suite. Échap annule une
   dictée. Pendant qu'on parle, ce que Whisper comprend **s'écrit dans la zone de saisie**, à
-  l'endroit du curseur, en surbrillance pour le distinguer du texte déjà là, rafraîchi toutes les 1,5 seconde : un aperçu par un modèle plus léger
+  l'endroit du curseur, comme du texte normal suivi d'un curseur qui clignote, rafraîchi toutes les 1,5 seconde : un aperçu par un modèle plus léger
   (`NETHERBRAIN_WHISPER_DRAFT_MODEL`, `base` par défaut, environ trois fois plus rapide ; vide :
   le même que le final), sur les 30 dernières secondes, remplacé par le texte final à l'arrêt.
   On ne tape ni n'envoie pendant la dictée. Un aperçu qui tomberait pendant une autre

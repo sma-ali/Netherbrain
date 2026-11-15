@@ -113,8 +113,8 @@ export function Composer({
   }
   const filesInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
-  // Pendant la dictée, la zone de saisie montre ce que Whisper entend, en surbrillance à
-  // l'endroit du curseur, entre le texte déjà saisi ; le texte final le remplace à l'arrêt.
+  // Pendant la dictée, la zone de saisie montre ce que Whisper entend, à l'endroit du
+  // curseur, entre le texte déjà saisi ; le texte final le remplace à l'arrêt.
   const dictating = voice.state !== "idle"
   const heard =
     voice.preview && voice.seconds > DRAFT_WINDOW_S ? `… ${voice.preview}` : voice.preview
@@ -169,7 +169,7 @@ export function Composer({
       {notices}
       {dictating ? (
         // Rien à taper pendant la dictée : la zone montre le texte saisi et, à sa place,
-        // ce que Whisper entend, distinct du reste jusqu'au texte final.
+        // ce que Whisper entend, suivi d'un curseur qui clignote.
         <div
           role="textbox"
           aria-readonly
@@ -178,16 +178,12 @@ export function Composer({
           className="max-h-60 min-h-12 w-full overflow-y-auto px-4 py-3 text-base break-words whitespace-pre-wrap md:text-sm"
         >
           {parts.before}
-          <span
-            ref={previewMark}
-            className="rounded-sm bg-primary/10 text-primary decoration-primary/40 decoration-dotted underline-offset-4 [&:not(:empty)]:underline"
-          >
-            {parts.inserted}
-          </span>
+          {/* Le texte dicté s'écrit comme du texte normal, comme dans Claude. */}
+          <span ref={previewMark}>{parts.inserted}</span>
           {/* Le curseur de la dictée : là où le texte s'écrit. */}
           <span
             aria-hidden
-            className="ml-px inline-block h-[1.1em] w-0.5 translate-y-[0.15em] animate-pulse bg-primary"
+            className="ml-px inline-block h-[1.1em] w-0.5 translate-y-[0.15em] animate-pulse bg-foreground/70"
           />
           {parts.after}
           {!value && !heard && (
