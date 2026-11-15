@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Folder,
   FolderPlus,
+  FolderSymlink,
   Plus,
   SquarePen,
   Trash2,
@@ -30,6 +31,7 @@ interface ConversationTreeProps {
   onDelete: (id: string) => void
   onAddProject: () => void
   onDeleteProject: (project: Project) => void
+  onEditFolders: (project: Project) => void
 }
 
 /**
@@ -47,6 +49,7 @@ export function ConversationTree({
   onDelete,
   onAddProject,
   onDeleteProject,
+  onEditFolders,
 }: ConversationTreeProps) {
   // Les projets repliés par l'utilisateur ; tous sont dépliés par défaut.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
@@ -123,7 +126,7 @@ export function ConversationTree({
                         title={
                           project.available ? project.path : `Folder not found: ${project.path}`
                         }
-                        className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pr-14 pl-1 text-left text-sm"
+                        className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pr-20 pl-1 text-left text-sm"
                       >
                         <ChevronRight
                           className={cn(
@@ -144,6 +147,12 @@ export function ConversationTree({
                           onClick={() => onNewChat(project.id)}
                         >
                           <SquarePen />
+                        </IconButton>
+                        <IconButton
+                          label={`Linked folders of ${project.name}`}
+                          onClick={() => onEditFolders(project)}
+                        >
+                          <FolderSymlink />
                         </IconButton>
                         <IconButton
                           label={`Remove the project ${project.name}`}

@@ -311,6 +311,13 @@ class SendMessageRequest(BaseModel):
 # --- Projets et dossier de travail ---
 
 
+class LinkedFolder(BaseModel):
+    # Absolu.
+    path: str
+    # False si le dossier a disparu depuis.
+    available: bool
+
+
 class ProjectOut(BaseModel):
     id: uuid.UUID
     name: str
@@ -322,6 +329,13 @@ class ProjectOut(BaseModel):
     git_branch: str | None = None
     # Le fichier de consignes transmis au modèle (AGENTS.md ou CLAUDE.md), s'il y en a un.
     instructions_file: str | None = None
+    # Les dossiers liés, ouverts à l'agent dans toutes les conversations du projet.
+    linked_folders: list[LinkedFolder] = []
+
+
+class LinkFolderRequest(BaseModel):
+    # Relatif au dossier atteignable, comme les chemins du navigateur de dossiers.
+    path: str
 
 
 class CreateProjectRequest(BaseModel):

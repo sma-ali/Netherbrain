@@ -1,5 +1,6 @@
 """Présenter le projet au modèle : son nom, ce que contient son dossier, ses consignes."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from netherbrain.agent.prompt import INSTRUCTIONS as AGENT_INSTRUCTIONS
@@ -50,16 +51,25 @@ def read_instructions(folder: Path) -> tuple[str, str] | None:
     return path.name, text
 
 
-def build_project_context(name: str, folder: Path, agent: bool = False) -> str:
+def build_project_context(
+    name: str, folder: Path, agent: bool = False, linked: Sequence[Path] = ()
+) -> str:
     """Le message système qui situe la conversation dans son projet.
 
     En anglais, comme les autres consignes : c'est la langue que les modèles suivent le mieux.
-    Avec `agent`, le modèle dispose d'outils pour lire et modifier le dossier.
+    Avec `agent`, le modèle dispose d'outils pour lire et modifier le dossier. `linked` : les
+    dossiers liés au projet, qu'il peut lire sans demander.
     """
     parts = [
         f'The user is working on the project "{name}", in {folder}. '
         f"Top-level content of its folder:\n{list_root(folder)}"
     ]
+    if linked and agent:
+        folders = "\n".join(f"- {path}" for path in linked)
+        parts.append(
+            "The user linked these folders to the project: you can read them without asking, "
+            f"with their absolute paths.\n{folders}"
+        )
     if instructions := read_instructions(folder):
         filename, text = instructions
         parts.append(f"The project's instructions, from {filename}. Follow them:\n\n{text}")

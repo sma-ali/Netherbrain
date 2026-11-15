@@ -199,13 +199,22 @@ ou commençant par `~` (`~/Projects/heretic/README.md`) vise un autre dossier : 
 affiche le dossier à ouvrir, le dépôt Git entier quand il y en a un, et propose « Allow once »,
 « Open heretic for this conversation » ou « Deny ». Une fois ouvert, le dossier se lit comme le
 projet ; y écrire demande toujours votre accord. Le dossier personnel entier ne s'ouvre jamais
-pour la conversation, seulement pour un appel. Les **fichiers de secrets** se redemandent à
+pour la conversation, seulement pour un appel, sauf à en faire un projet (`~` se choisit dans
+« Add a project »). Les **fichiers de secrets** se redemandent à
 chaque fois, même dans un dossier ouvert : `.env`, clés privées (`id_ed25519`, `*.pem`…),
 `~/.ssh`, `~/.config/cles`, `~/.aws`, `~/.claude`, `~/.kube`, `.npmrc`, historiques du shell,
 et les fichiers qui feraient exécuter du code (`~/.bashrc`, `.git/hooks`, `.git/config`).
 `list_files` et `search_files` ne les lisent jamais, `git_diff` les laisse de côté, et un commit
 qui embarquerait un `.env` oublié par le `.gitignore` le signale, sans montrer son contenu.
 Les dossiers ouverts sont oubliés au redémarrage de l'API.
+
+Pour qu'un dossier reste ouvert dans **toutes les conversations d'un projet**, liez-le au projet
+(icône de lien dans la barre latérale, au survol du projet) : un autre dépôt, une doc, une
+bibliothèque partagée. Comme pour un projet, une étape demande de l'approuver. L'agent le lit
+alors sans demander, et l'en-tête de la conversation affiche le nombre de dossiers liés ; y
+écrire, y lancer une commande ou lire un secret demande toujours votre accord. Le dossier
+personnel entier, un dossier de secrets (`~/.ssh`…) ou un sous-dossier du projet ne peuvent
+pas être liés. Délier un dossier ne le touche jamais.
 
 Avant d'autoriser une écriture, on voit **exactement ce qui va changer** : un diff façon
 `git diff`, lignes retirées en rouge, ajoutées en vert, numérotées, avec 3 lignes de contexte.
@@ -407,6 +416,8 @@ ou en sélectionner plusieurs pour les comparer.
 | POST    | `/api/projects` | Crée un projet à partir d'un dossier (`{path, name}`)   |
 | GET     | `/api/projects/{id}` | Un projet                                          |
 | DELETE  | `/api/projects/{id}` | Oublie un projet (ses conversations et son dossier restent) |
+| POST    | `/api/projects/{id}/folders` | Lie un dossier au projet (`{path}`), ouvert à l'agent dans toutes ses conversations |
+| DELETE  | `/api/projects/{id}/folders?path=` | Délie un dossier (le dossier n'est pas touché) |
 | GET     | `/api/workspace/directories?path=` | Sous-dossiers du dossier personnel, pour choisir un projet |
 | GET     | `/api/catalog` | Fiches des modèles (taille, contexte, capacités) et mesures réelles |
 | POST    | `/api/advisor/recommend` | Recommande des modèles pour une demande (`{query}`), avec leurs raisons |

@@ -15,6 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -42,6 +43,11 @@ class Project(Base):
     # Absolu ; relatif à l'ancien dossier de travail (NETHERBRAIN_WORKSPACE_ROOT) pour les
     # projets créés avant. Unique : un dossier n'appartient qu'à un seul projet.
     path: Mapped[str] = mapped_column(String(1024), unique=True)
+    # Les dossiers liés : chemins absolus, ouverts à la lecture dans toutes les conversations du
+    # projet, comme son propre dossier. Une liste remplacée en entier à chaque changement.
+    linked_folders: Mapped[list[str]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), default=list, server_default=text("'[]'")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

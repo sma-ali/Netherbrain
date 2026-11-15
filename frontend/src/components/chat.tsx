@@ -1,10 +1,20 @@
 "use client"
 
-import { BrainCircuit, Folder, GitBranch, RotateCw, SquarePen, Upload, Wrench } from "lucide-react"
+import {
+  BrainCircuit,
+  Folder,
+  FolderSymlink,
+  GitBranch,
+  RotateCw,
+  SquarePen,
+  Upload,
+  Wrench,
+} from "lucide-react"
 import { usePathname, useSearchParams } from "next/navigation"
 import { useEffect, useEffectEvent, useRef, useState, type DragEvent } from "react"
 
 import { AddProjectDialog } from "@/components/add-project-dialog"
+import { ProjectFoldersDialog } from "@/components/project-folders-dialog"
 import { AppNav } from "@/components/app-nav"
 import { AttachmentChips } from "@/components/attachment-chips"
 import { Composer, ComposerNotice } from "@/components/composer"
@@ -226,6 +236,9 @@ export function Chat() {
     }
   }
 
+  // Le projet dont on règle les dossiers liés : son identifiant, pour suivre la liste rechargée.
+  const [editingFolders, setEditingFolders] = useState<string | null>(null)
+
   const handleProjectCreated = (created: Project) => {
     setAddingProject(false)
     projects.refresh()
@@ -321,12 +334,18 @@ export function Chat() {
           onDelete={handleDelete}
           onAddProject={() => setAddingProject(true)}
           onDeleteProject={handleDeleteProject}
+          onEditFolders={(edited) => setEditingFolders(edited.id)}
         />
       </Sidebar>
       <AddProjectDialog
         open={addingProject}
         onOpenChange={setAddingProject}
         onCreated={handleProjectCreated}
+      />
+      <ProjectFoldersDialog
+        project={projects.items.find((p) => p.id === editingFolders) ?? null}
+        onClose={() => setEditingFolders(null)}
+        onChanged={() => projects.refresh()}
       />
 
       <div
@@ -453,6 +472,14 @@ function ProjectBadge({ project }: { project: Project }) {
         <span className="hidden items-center gap-1 font-mono text-xs text-muted-foreground sm:flex">
           <GitBranch className="size-3.5" />
           {project.git_branch}
+        </span>
+      )}
+      {project.linked_folders.length > 0 && (
+        <span
+          className="hidden items-center gap-1 text-xs text-muted-foreground md:flex"
+          title={`Linked folders:\n${project.linked_folders.map((f) => f.path).join("\n")}`}
+        >
+          <FolderSymlink className="size-3.5" />+{project.linked_folders.length}
         </span>
       )}
       {project.instructions_file && (

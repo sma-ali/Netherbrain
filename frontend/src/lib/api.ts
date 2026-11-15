@@ -246,7 +246,7 @@ export interface AttachmentInfo {
 export interface Project {
   id: string
   name: string
-  // Relatif au dossier de travail du serveur.
+  // Le chemin absolu du dossier.
   path: string
   created_at: string
   // false si le dossier a disparu depuis (déplacé, renommé, supprimé).
@@ -254,6 +254,14 @@ export interface Project {
   git_branch: string | null
   // Le fichier de consignes transmis au modèle (AGENTS.md ou CLAUDE.md), s'il y en a un.
   instructions_file: string | null
+  // Les dossiers liés : l'agent les lit sans demander dans toutes les conversations du projet.
+  linked_folders: LinkedFolder[]
+}
+
+export interface LinkedFolder {
+  // Absolu.
+  path: string
+  available: boolean
 }
 
 export interface FolderInfo {
@@ -450,6 +458,25 @@ export async function createProject(path: string, name?: string): Promise<Projec
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path, name: name || null }),
+  })
+  return response.json()
+}
+
+/** Lie un dossier au projet (`path` relatif au dossier atteignable). */
+export async function linkFolder(projectId: string, path: string): Promise<Project> {
+  const response = await request(`/api/projects/${projectId}/folders`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  })
+  return response.json()
+}
+
+/** Délie un dossier (`path` absolu, tel que listé) ; le dossier n'est jamais touché. */
+export async function unlinkFolder(projectId: string, path: string): Promise<Project> {
+  const query = new URLSearchParams({ path })
+  const response = await request(`/api/projects/${projectId}/folders?${query}`, {
+    method: "DELETE",
   })
   return response.json()
 }

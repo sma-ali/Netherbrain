@@ -24,6 +24,7 @@ from netherbrain.api.deps import (
     WorkspaceDep,
     get_provider_or_404,
 )
+from netherbrain.api.projects import linked_folders
 from netherbrain.api.streaming import (
     StreamResult,
     sse,
@@ -68,13 +69,16 @@ async def get_or_404(
 
 async def project_of(
     session: DbSession, conversation: Conversation, reach: Workspace, workspace: Workspace
-) -> tuple[str, Path] | None:
-    """Le nom et le dossier du projet de la conversation, si son dossier existe encore."""
+) -> tuple[str, Path, list[Path]] | None:
+    """Le nom, le dossier et les dossiers liés du projet de la conversation, si son dossier
+    existe encore."""
     if conversation.project_id is None:
         return None
     project = await ProjectRepository(session).get(conversation.project_id)
     folder = locate_project(project.path, reach, workspace) if project else None
-    return (project.name, folder) if project and folder else None
+    if project is None or folder is None:
+        return None
+    return project.name, folder, linked_folders(project, reach, workspace)
 
 
 async def check_attachments(
@@ -189,7 +193,8 @@ async def send_message(
     # car certains modèles ignorent ceux qui suivent le premier.
     system: list[str] = []
     if project is not None:
-        system.append(build_project_context(*project, agent=request.agent))
+        name, folder, linked = project
+        system.append(build_project_context(name, folder, agent=request.agent, linked=linked))
     # Tous les fichiers joints à la conversation, pas seulement ceux de ce message :
     # en entier s'ils sont courts, sinon les passages les plus proches de la question.
     attachments = await attachment_context(
@@ -210,6 +215,7 @@ async def send_message(
         Toolbox(
             project[1],
             reach=reach.root,
+            linked=project[2],
             max_output_chars=settings.agent_max_output_chars,
             command_timeout=settings.agent_command_timeout,
             allow_commands=settings.agent_allow_commands,

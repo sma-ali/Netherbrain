@@ -206,6 +206,7 @@ class Toolbox:
         folder: Path,
         *,
         reach: Path | None = None,
+        linked: Iterable[Path] = (),
         max_output_chars: int = 8000,
         max_entries: int = 400,
         command_timeout: int = 120,
@@ -217,8 +218,11 @@ class Toolbox:
         # mène. Sans lui, c'est le projet seul : rien ne peut en sortir.
         reach = (reach or folder).expanduser().resolve()
         self._reach = reach if self._files.root.is_relative_to(reach) else self._files.root
+        # Les dossiers liés au projet : ouverts d'office, comme le projet, s'ils sont atteignables.
+        resolved = (Path(path).resolve() for path in linked)
+        self._linked = tuple(path for path in resolved if path.is_relative_to(self._reach))
         # Les dossiers ouverts pour l'appel en cours : le projet, et ceux qu'on a autorisés.
-        self._roots: tuple[Path, ...] = (self._files.root,)
+        self._roots: tuple[Path, ...] = (self._files.root, *self._linked)
         self._max_output = max_output_chars
         self._max_entries = max_entries
         self._command_timeout = command_timeout
@@ -272,7 +276,7 @@ class Toolbox:
         except ToolError:
             return None
         sensitive = is_sensitive(target, self._reach)
-        inside = any(target.is_relative_to(root) for root in (self.folder, *granted))
+        inside = any(target.is_relative_to(root) for root in (self.folder, *self._linked, *granted))
         if inside and not sensitive:
             return None
         return Access(folder=None if inside else self._folder_to_open(target), sensitive=sensitive)
@@ -420,7 +424,11 @@ class Toolbox:
         roots = tuple(roots)
 
         def run() -> ToolResult:
-            opened = (self._files.root, *(Path(root).resolve() for root in roots))
+            opened = (
+                self._files.root,
+                *self._linked,
+                *(Path(root).resolve() for root in roots),
+            )
             return self._with_roots(opened, lambda: self._run(name, arguments))
 
         return await anyio.to_thread.run_sync(run)
