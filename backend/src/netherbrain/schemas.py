@@ -261,6 +261,25 @@ class ConversationSummary(BaseModel):
     updated_at: datetime
 
 
+class ConversationMatch(ConversationSummary):
+    """Une conversation trouvée par la recherche, avec le passage qui correspond."""
+
+    # Un extrait du message qui contient la recherche ; None si seul le titre correspond.
+    snippet: str | None = None
+
+
+class RenameConversationRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("The title cannot be blank")
+        return value
+
+
 class CreateConversationRequest(BaseModel):
     # Le projet auquel rattacher la conversation ; aucun pour une simple discussion.
     project_id: uuid.UUID | None = None

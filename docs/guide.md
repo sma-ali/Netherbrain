@@ -262,9 +262,12 @@ métriques de chaque modèle.
   transcrite **sur la machine** par [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
   sur le processeur pour laisser la VRAM aux modèles de langage. Le texte s'ajoute à ce qui est
   déjà saisi, sans être envoyé : on peut le relire. Échap annule une dictée. Pendant qu'on
-  parle, un **aperçu** montre ce que Whisper comprend, rafraîchi toutes les 2 secondes : un
-  passage plus rapide et moins précis, sur les 30 dernières secondes, remplacé par le texte
-  final à l'arrêt. Un aperçu qui tomberait pendant une autre transcription est sauté. Le modèle
+  parle, ce que Whisper comprend **s'écrit dans la zone de saisie**, en gris, comme dans Claude
+  Code, rafraîchi toutes les 1,5 seconde : un aperçu par un modèle plus léger
+  (`NETHERBRAIN_WHISPER_DRAFT_MODEL`, `base` par défaut, environ trois fois plus rapide ; vide :
+  le même que le final), sur les 30 dernières secondes, remplacé par le texte final à l'arrêt.
+  On ne tape ni n'envoie pendant la dictée. Un aperçu qui tomberait pendant une autre
+  transcription est sauté ; le modèle d'aperçu est lui aussi téléchargé au premier usage. Le modèle
   (`NETHERBRAIN_WHISPER_MODEL`, `small` par défaut, environ 3 s pour 10 s de voix) est
   téléchargé une fois depuis Hugging Face, puis plus rien ne sort de la machine. C'est une
   dépendance facultative (~440 Mo), incluse dans l'image Docker : hors Docker,
@@ -272,6 +275,12 @@ métriques de chaque modèle.
   micro que sur `localhost` ou en HTTPS. Une dictée dure au plus 5 minutes : le navigateur
   s'arrête de lui-même, et l'API refuse plus long (`NETHERBRAIN_WHISPER_MAX_SECONDS`, 300 s ;
   `NETHERBRAIN_WHISPER_MAX_BYTES`, 10 Mo), la durée étant mesurée après décodage.
+- **Historique** : la barre de recherche, sous « New chat » (Ctrl+K), cherche dans les titres
+  et le contenu des messages, et montre sous chaque conversation trouvée le passage qui
+  correspond ; Échap la vide. Clic droit sur une conversation, ou le bouton « … » au survol :
+  la renommer (aussi F2), l'ouvrir dans un nouvel onglet, copier son lien, la supprimer. Un
+  titre choisi n'est plus remplacé automatiquement.
+- **Copier** : sous chaque message, et au survol de chaque bloc de code.
 - **Défilement libre** : pendant qu'une réponse s'écrit, remonter (molette, barre, clavier)
   décroche aussitôt la vue ; « Follow the answer » la recolle, comme redescendre tout en bas.
 - **Une réponse lisible comme dans Claude Code** : texte et appels d'outils s'intercalent dans

@@ -43,6 +43,7 @@ import {
   deleteProject,
   listConversations,
   listProjects,
+  renameConversation,
   modelKey,
   type ConversationSummary,
   type Project,
@@ -269,6 +270,15 @@ export function Chat() {
     }
   }
 
+  const handleRename = async (id: string, title: string) => {
+    try {
+      await renameConversation(id, title)
+      conversations.refresh()
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : String(error))
+    }
+  }
+
   const handleDeleteProject = async (removed: Project) => {
     const question = `Remove the project "${removed.name}"? Its conversations are kept, and its folder is not touched.`
     if (!window.confirm(question)) return
@@ -482,6 +492,7 @@ export function Chat() {
           onSelect={openConversation}
           onNewChat={newChat}
           onDelete={handleDelete}
+          onRename={handleRename}
           onAddProject={() => setAddingProject(true)}
           onDeleteProject={handleDeleteProject}
           onEditFolders={(edited) => setEditingFolders(edited.id)}

@@ -463,6 +463,31 @@ export async function deleteConversation(id: string): Promise<void> {
   await request(`/api/conversations/${id}`, { method: "DELETE" })
 }
 
+/** Renomme une conversation : le titre choisi n'est plus remplacé automatiquement. */
+export async function renameConversation(id: string, title: string): Promise<ConversationSummary> {
+  const response = await request(`/api/conversations/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  })
+  return response.json()
+}
+
+/** Une conversation trouvée par la recherche ; `snippet` : le passage du message trouvé. */
+export interface ConversationMatch extends ConversationSummary {
+  snippet: string | null
+}
+
+/** Cherche dans les titres et le contenu des conversations. */
+export async function searchConversations(
+  query: string,
+  signal?: AbortSignal,
+): Promise<ConversationMatch[]> {
+  const params = new URLSearchParams({ q: query })
+  const response = await request(`/api/conversations/search?${params}`, { signal })
+  return response.json()
+}
+
 /**
  * Envoie un message dans une conversation enregistrée : le serveur connaît déjà l'historique.
  * `attachmentIds` : les fichiers joints au message, déjà envoyés et lus par le serveur.
