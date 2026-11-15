@@ -161,14 +161,30 @@ async def send_message(
     conversation = await get_or_404(repository, conversation_id)
     provider = get_provider_or_404(registry, request.provider)
     documents = DocumentRepository(session)
-    await check_attachments(documents, conversation_id, request.attachment_ids)
 
-    past = [m for m in conversation.messages if m.content]
+    # Refaire la dernière réponse : on repart du dernier message de l'utilisateur, tel
+    # qu'enregistré, avec ses fichiers joints.
+    regenerated = None
+    attachment_ids = request.attachment_ids
+    content = request.content
+    if request.regenerate:
+        asked = [m for m in conversation.messages if m.role == "user"]
+        if not asked:
+            raise HTTPException(status_code=400, detail="Nothing to answer again")
+        regenerated = asked[-1]
+        content, attachment_ids = regenerated.content, []
+    await check_attachments(documents, conversation_id, attachment_ids)
+
+    past = [
+        m
+        for m in conversation.messages
+        if m.content and (regenerated is None or m.id < regenerated.id)
+    ]
     history = [ChatMessage(role=m.role, content=m.content) for m in past]
-    history.append(ChatMessage(role="user", content=request.content))
+    history.append(ChatMessage(role="user", content=content))
 
     # Les images partent avec le message qui les a envoyées, si le modèle sait les lire.
-    if images := await documents.images(conversation_id, request.attachment_ids):
+    if images := await documents.images(conversation_id, attachment_ids):
         try:
             async with asyncio.timeout(settings.provider_list_timeout):
                 vision = await can_read_images(provider, request.model)
@@ -181,7 +197,7 @@ async def send_message(
             )
         add_images(
             history,
-            [m.id for m in past] + [None],
+            [m.id for m in past] + [regenerated.id if regenerated else None],
             images,
             limit=settings.max_images_sent,
             # Sans réponse du fournisseur, on tente : il refusera lui-même s'il ne sait pas.
@@ -205,8 +221,8 @@ async def send_message(
     # en entier s'ils sont courts, sinon les passages les plus proches de la question.
     attachments = await attachment_context(
         conversation_id,
-        request.content,
-        request.attachment_ids,
+        content,
+        attachment_ids,
         documents=documents,
         embedder=embedder,
         inline_limit=settings.attachment_inline_chars,
@@ -230,17 +246,20 @@ async def send_message(
         else None
     )
 
-    if conversation.title is None:
-        conversation.title = make_title(request.content)
-    message = await repository.add_message(conversation_id, role="user", content=request.content)
-    if request.attachment_ids:
-        await documents.attach(conversation_id, request.attachment_ids, message.id)
+    if regenerated is not None:
+        await repository.delete_messages_after(conversation_id, regenerated.id)
+    else:
+        if conversation.title is None:
+            conversation.title = make_title(content)
+        message = await repository.add_message(conversation_id, role="user", content=content)
+        if attachment_ids:
+            await documents.attach(conversation_id, attachment_ids, message.id)
     await session.commit()
 
     # L'identifiant de la réponse, choisi d'avance : l'interface le reçoit dès le début du
     # stream, pour pouvoir donner son avis sans recharger la conversation.
     answer_id = uuid.uuid7()
-    task = "agent" if toolbox is not None else needs_from_keywords(request.content).tasks[0]
+    task = "agent" if toolbox is not None else needs_from_keywords(content).tasks[0]
 
     async def event_stream() -> AsyncIterator[str]:
         result = StreamResult()

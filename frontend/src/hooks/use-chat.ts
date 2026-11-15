@@ -19,6 +19,7 @@ import {
   type ToolDecision,
 } from "@/lib/api"
 import { fromAttachmentInfo, type AttachmentItem } from "@/lib/attachments"
+import { upToLastQuestion } from "@/lib/history"
 
 export interface UIMessage {
   id: string
@@ -60,6 +61,8 @@ interface SendOptions {
   agent?: boolean
   /** Les fichiers joints au message, déjà envoyés et lus par le serveur. */
   attachments?: AttachmentItem[]
+  /** Refaire la dernière réponse : `content` est alors le dernier message, déjà envoyé. */
+  regenerate?: boolean
 }
 
 /** Remplace un appel d'outil dans la liste, sans toucher aux autres. */
@@ -113,7 +116,7 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
     async (
       content: string,
       model: ModelInfo,
-      { projectId = null, agent = false, attachments = [] }: SendOptions = {},
+      { projectId = null, agent = false, attachments = [], regenerate = false }: SendOptions = {},
     ) => {
       const userMessage: UIMessage = {
         id: crypto.randomUUID(),
@@ -123,11 +126,19 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
       }
       const assistantId = crypto.randomUUID()
 
-      setMessages((prev) => [
-        ...prev,
-        userMessage,
-        { id: assistantId, role: "assistant", content: "", model, startedAt: Date.now() },
-      ])
+      const answer: UIMessage = {
+        id: assistantId,
+        role: "assistant",
+        content: "",
+        model,
+        startedAt: Date.now(),
+      }
+      // Refaire : on garde tout jusqu'au dernier message de l'utilisateur, la nouvelle réponse
+      // remplace celles qui suivaient.
+      const asked = upToLastQuestion(messages)
+      setMessages((prev) =>
+        regenerate ? [...upToLastQuestion(prev), answer] : [...prev, userMessage, answer],
+      )
 
       const patchAnswer = (update: (message: UIMessage) => Partial<UIMessage>) =>
         setMessages((prev) =>
@@ -148,11 +159,12 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
           events = streamMessage(id, model, content, controller.signal, {
             agent,
             attachmentIds: attachments.map((attachment) => attachment.id),
+            regenerate,
           })
         } else {
           // Sans historique côté serveur, toute la conversation part à chaque requête
           // (les API de LLM sont sans état).
-          const history = [...messages, userMessage]
+          const history = (regenerate ? asked : [...messages, userMessage])
             .filter((message) => message.content)
             .map(({ role, content }) => ({ role, content }))
           events = streamChat(model, history, controller.signal)

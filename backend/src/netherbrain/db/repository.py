@@ -92,6 +92,16 @@ class ConversationRepository:
         await self._session.flush()
         return message
 
+    async def delete_messages_after(
+        self, conversation_id: uuid.UUID, message_id: uuid.UUID
+    ) -> None:
+        """Efface les messages venus après celui-ci (les identifiants uuid7 suivent l'ordre)."""
+        await self._session.execute(
+            delete(Message).where(
+                Message.conversation_id == conversation_id, Message.id > message_id
+            )
+        )
+
 
 class ProjectRepository:
     """Les projets ; comme ailleurs, sans commit()."""

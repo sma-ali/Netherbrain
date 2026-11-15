@@ -260,6 +260,10 @@ métriques de chaque modèle.
   que fait le modèle (chargement, réflexion, outil, écriture, attente de votre accord), depuis
   combien de temps et combien de tokens sont arrivés. Le modèle se choisit dans la zone de
   saisie ; dessous, le dossier du projet, sa branche et les raccourcis.
+- **Refaire une réponse** : sous la dernière, ↻ la refait avec le modèle choisi dans la zone
+  de saisie. Choisir un autre modèle d'abord (« Retry with qwen3.5:9b ») compare deux modèles
+  sur la même question sans quitter la conversation ; l'ancienne réponse est remplacée. Le
+  modèle peut aussi changer d'un message à l'autre : tout l'historique repart à chaque fois.
 - **Échap**, où que soit le focus (hors fenêtre ouverte), arrête la réponse en cours. Chaque message et chaque réponse se copient d'un clic.
 - L'agent lance lui-même les vérifications que nomment les consignes du projet (tests, lint)
   après avoir modifié du code, et dit lesquelles il a lancées.

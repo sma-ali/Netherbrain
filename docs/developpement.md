@@ -85,7 +85,7 @@ npm run build                # build de production + vérification des types
 | POST    | `/api/conversations` | Crée une conversation (`{project_id}` facultatif)      |
 | GET     | `/api/conversations/{id}` | Une conversation et ses messages                  |
 | DELETE  | `/api/conversations/{id}` | Supprime une conversation et ses messages         |
-| POST    | `/api/conversations/{id}/messages` | Envoie un message, streame et enregistre la réponse (`attachment_ids`, `agent`) |
+| POST    | `/api/conversations/{id}/messages` | Envoie un message, streame et enregistre la réponse (`attachment_ids`, `agent` ; `regenerate` refait la dernière réponse) |
 | POST    | `/api/conversations/{id}/approvals/{call_id}` | Répond à l'agent : autorisation, ou réponse à sa question |
 | GET     | `/api/conversations/{id}/attachments` | Fichiers joints à la conversation et leur état de lecture |
 | POST    | `/api/conversations/{id}/attachments` | Joint un fichier (202 : lecture en tâche de fond)     |

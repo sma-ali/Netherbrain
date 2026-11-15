@@ -375,6 +375,14 @@ export function Chat() {
     </>
   )
 
+  // Refaire la dernière réponse, avec le modèle choisi maintenant : c'est aussi la façon de
+  // comparer deux modèles sur la même question, sans quitter la conversation.
+  const lastQuestion = messages.findLast((message) => message.role === "user")
+  const handleRegenerate = () => {
+    if (!model || !lastQuestion) return
+    void send(lastQuestion.content, model, { projectId, agent: agentOn, regenerate: true })
+  }
+
   const handleSend = (text: string) => {
     if (!model) return
     void send(text, model, { projectId, agent: agentOn, attachments: attachments.ready })
@@ -471,6 +479,18 @@ export function Chat() {
                   onApprove={approve}
                   onRate={rate}
                   onAddToBench={(prompt) => setBenchDraft({ prompt })}
+                  actions={
+                    index === messages.length - 1 &&
+                    message.role === "assistant" &&
+                    model &&
+                    lastQuestion && (
+                      <RetryButton
+                        current={message.model?.id}
+                        next={model.id}
+                        onClick={handleRegenerate}
+                      />
+                    )
+                  }
                 />
               ))
             )}
@@ -548,6 +568,30 @@ export function Chat() {
         </footer>
       </div>
     </div>
+  )
+}
+
+/** Refaire la réponse ; avec un autre modèle si on en a choisi un autre entre-temps. */
+function RetryButton({
+  current,
+  next,
+  onClick,
+}: {
+  current?: string
+  next: string
+  onClick: () => void
+}) {
+  const other = current !== undefined && current !== next
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`Answer again with ${next}${other ? "" : ". Pick another model below to switch."}`}
+      className="flex items-center gap-1 rounded px-1 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+    >
+      <RotateCw className="size-3.5" />
+      {other && <span className="font-mono">Retry with {next}</span>}
+    </button>
   )
 }
 

@@ -382,6 +382,9 @@ class SendMessageRequest(BaseModel):
     attachment_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     # Mode agent : le modèle peut lire et modifier les fichiers du projet avec ses outils.
     agent: bool = False
+    # Refaire la dernière réponse : le dernier message de l'utilisateur repart (le contenu
+    # envoyé est ignoré), avec ce modèle, et les réponses qui le suivaient sont effacées.
+    regenerate: bool = False
 
 
 # --- Projets et dossier de travail ---

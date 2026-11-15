@@ -421,7 +421,11 @@ export async function* streamMessage(
   model: ModelInfo,
   content: string,
   signal: AbortSignal,
-  { attachmentIds = [], agent = false }: { attachmentIds?: string[]; agent?: boolean } = {},
+  {
+    attachmentIds = [],
+    agent = false,
+    regenerate = false,
+  }: { attachmentIds?: string[]; agent?: boolean; regenerate?: boolean } = {},
 ): AsyncGenerator<ChatEvent> {
   const response = await request(`/api/conversations/${conversationId}/messages`, {
     method: "POST",
@@ -432,6 +436,7 @@ export async function* streamMessage(
       content,
       attachment_ids: attachmentIds,
       agent,
+      regenerate,
     }),
     signal,
   })
