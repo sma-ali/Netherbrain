@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     # Le modèle Whisper : tiny, base, small, medium, large-v3-turbo… Plus gros, plus juste et
     # plus lent. Téléchargé une fois depuis Hugging Face, puis tout reste sur la machine.
     whisper_model: str = "small"
+    # L'aperçu pendant qu'on parle : un modèle plus léger, environ trois fois plus rapide, que
+    # le texte final (whisper_model) remplace à l'arrêt. Vide : le même modèle que le final.
+    whisper_draft_model: str = "base"
     # Sur le processeur par défaut : la VRAM reste aux modèles de langage.
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"

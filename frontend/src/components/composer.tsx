@@ -21,8 +21,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
-import { DRAFT_WINDOW_S, useVoiceInput, type VoiceState } from "@/hooks/use-voice-input"
+import { DRAFT_WINDOW_S, useVoiceInput } from "@/hooks/use-voice-input"
 import { filesFromFolderInput, MAX_FILES, type PickedFile } from "@/lib/attachments"
+import { dictationView, joinDictation } from "@/lib/dictation"
 import { cn } from "@/lib/utils"
 
 interface ComposerProps {
@@ -81,8 +82,7 @@ export function Composer({
   const voice = useVoiceInput(
     useCallback(
       (text: string) => {
-        const current = valueRef.current
-        const next = current.trim() ? `${current.trimEnd()} ${text}` : text
+        const next = joinDictation(valueRef.current, text)
         valueRef.current = next
         setDraft(next)
         onDraftChange?.(next)
@@ -92,7 +92,19 @@ export function Composer({
   )
   const filesInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
-  const canSend = !disabled && !streaming && !busy && !blocked && value.trim() !== ""
+  // Pendant la dictée, la zone de saisie montre ce que Whisper entend, à la suite du texte
+  // déjà saisi, comme dans Claude Code ; le texte final le remplace à l'arrêt.
+  const dictating = voice.state !== "idle"
+  const shown = dictating
+    ? dictationView(value, voice.preview, voice.seconds > DRAFT_WINDOW_S)
+    : value
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    // Le texte dicté s'allonge par la fin : on la garde à l'écran.
+    const box = textarea.current
+    if (dictating && box) box.scrollTop = box.scrollHeight
+  }, [dictating, shown])
+  const canSend = !dictating && !disabled && !streaming && !busy && !blocked && value.trim() !== ""
 
   const submit = () => {
     if (!canSend) return
@@ -125,15 +137,11 @@ export function Composer({
         </p>
       )}
       {notices}
-      {voice.state !== "idle" && (
-        <VoicePreview
-          state={voice.state}
-          text={voice.preview}
-          truncated={voice.seconds > DRAFT_WINDOW_S}
-        />
-      )}
       <Textarea
-        value={value}
+        ref={textarea}
+        value={shown}
+        // Rien à taper pendant la dictée : l'aperçu serait remplacé par le texte final.
+        readOnly={dictating}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
           // Entrée envoie, Maj+Entrée ajoute une ligne. isComposing : ignore une saisie
@@ -150,11 +158,20 @@ export function Composer({
           event.preventDefault()
           onAttach(files.map((file) => ({ file })))
         }}
-        placeholder={placeholder ?? (disabled ? "No model available" : "Ask the Netherbrain…")}
+        placeholder={
+          dictating
+            ? "Listening…"
+            : (placeholder ?? (disabled ? "No model available" : "Ask the Netherbrain…"))
+        }
         disabled={disabled}
         rows={1}
         aria-label="Message"
-        className="max-h-60 min-h-12 resize-none border-0 bg-transparent px-4 py-3 shadow-none focus-visible:ring-0 dark:bg-transparent"
+        aria-busy={dictating}
+        className={cn(
+          "max-h-60 min-h-12 resize-none border-0 bg-transparent px-4 py-3 shadow-none focus-visible:ring-0 dark:bg-transparent",
+          // L'aperçu, moins précis, se distingue du texte final.
+          dictating && voice.preview && "text-muted-foreground",
+        )}
       />
       <div className="flex items-center gap-1.5 px-2 pb-2">
         {onAttach && (
@@ -274,44 +291,6 @@ export function Composer({
         </div>
       </div>
     </form>
-  )
-}
-
-/** Ce que Whisper entend pendant qu'on parle : on voit tout de suite s'il comprend de travers. */
-function VoicePreview({
-  state,
-  text,
-  truncated,
-}: {
-  state: VoiceState
-  text: string
-  truncated: boolean
-}) {
-  return (
-    <div
-      aria-live="polite"
-      className="mx-3 mt-3 flex gap-2.5 rounded-xl border border-dashed bg-muted/40 px-3 py-2 text-sm"
-    >
-      <span
-        className={cn(
-          "mt-1.5 size-2 shrink-0 rounded-full",
-          state === "recording" ? "animate-pulse bg-destructive" : "bg-muted-foreground",
-        )}
-      />
-      <p className="min-w-0 flex-1 text-muted-foreground">
-        {text ? (
-          <span className="italic">
-            {truncated && "… "}
-            {text}
-          </span>
-        ) : state === "recording" ? (
-          "Listening…"
-        ) : null}
-        {state === "transcribing" && (
-          <span className="block text-xs not-italic">Writing the final transcript…</span>
-        )}
-      </p>
-    </div>
   )
 }
 
