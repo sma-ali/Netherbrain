@@ -275,11 +275,15 @@ métriques de chaque modèle.
   micro que sur `localhost` ou en HTTPS. Une dictée dure au plus 5 minutes : le navigateur
   s'arrête de lui-même, et l'API refuse plus long (`NETHERBRAIN_WHISPER_MAX_SECONDS`, 300 s ;
   `NETHERBRAIN_WHISPER_MAX_BYTES`, 10 Mo), la durée étant mesurée après décodage.
-- **Historique** : la barre de recherche, sous « New chat » (Ctrl+K), cherche dans les titres
-  et le contenu des messages, et montre sous chaque conversation trouvée le passage qui
-  correspond ; Échap la vide. Clic droit sur une conversation, ou le bouton « … » au survol :
-  la renommer (aussi F2), l'ouvrir dans un nouvel onglet, copier son lien, la supprimer. Un
-  titre choisi n'est plus remplacé automatiquement.
+- **Chercher dans la conversation** : Ctrl+F, ou la loupe en haut à droite, ouvre une barre
+  de recherche dans l'en-tête. Les passages trouvés dans la conversation affichée sont
+  surlignés (sans tenir compte de la casse), le courant en jaune ; Entrée passe au suivant,
+  Maj+Entrée au précédent, Échap ferme. Seul le texte affiché est cherché : un résultat d'outil
+  ou une réflexion repliés ne le sont pas. Sans conversation ouverte, Ctrl+F reste celui du
+  navigateur.
+- **Menu d'une conversation** : clic droit sur une conversation de la barre latérale, ou le
+  bouton « … » au survol : la renommer (aussi F2), l'ouvrir dans un nouvel onglet, copier son
+  lien, la supprimer. Un titre choisi n'est plus remplacé automatiquement.
 - **Copier** : sous chaque message, et au survol de chaque bloc de code.
 - **Défilement libre** : pendant qu'une réponse s'écrit, remonter (molette, barre, clavier)
   décroche aussitôt la vue ; « Follow the answer » la recolle, comme redescendre tout en bas.

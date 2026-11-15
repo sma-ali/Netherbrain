@@ -8,6 +8,7 @@ import {
   FolderSymlink,
   GitBranch,
   RotateCw,
+  Search,
   SquarePen,
   Undo2,
   Upload,
@@ -25,6 +26,7 @@ import { AttachmentChips } from "@/components/attachment-chips"
 import { Composer, ComposerNotice } from "@/components/composer"
 import { BenchCaseDialog } from "@/components/bench-case-dialog"
 import { ConversationTree } from "@/components/conversation-tree"
+import { FindBar } from "@/components/find-bar"
 import { Message } from "@/components/message"
 import { ModelPicker } from "@/components/model-picker"
 import { Sidebar } from "@/components/sidebar"
@@ -33,6 +35,7 @@ import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { useAttachments } from "@/hooks/use-attachments"
 import { useChat, type UIMessage } from "@/hooks/use-chat"
+import { useFindInConversation } from "@/hooks/use-find-in-conversation"
 import { useModelCheck } from "@/hooks/use-model-check"
 import { useModelMemory } from "@/hooks/use-model-memory"
 import { useStickToBottom } from "@/hooks/use-stick-to-bottom"
@@ -140,6 +143,38 @@ export function Chat() {
     atBottom,
     jumpToBottom,
   } = useStickToBottom(messages, messages.length === 0)
+
+  // Ctrl+F : chercher dans la conversation ouverte. La recherche ne vit que le temps de la
+  // conversation : en ouvrir une autre la ferme.
+  const [finding, setFinding] = useState(false)
+  const [findQuery, setFindQuery] = useState("")
+  const find = useFindInConversation(scrollRef, finding ? findQuery : "", messages)
+  const closeFind = () => {
+    setFinding(false)
+    setFindQuery("")
+  }
+  const [findFor, setFindFor] = useState(conversationId)
+  if (findFor !== conversationId) {
+    // Ajusté pendant le rendu, comme le recommande React, plutôt que dans un effet.
+    setFindFor(conversationId)
+    setFinding(false)
+    setFindQuery("")
+  }
+  const openFind = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key.toLowerCase() !== "f" || !(event.ctrlKey || event.metaKey) || event.altKey) return
+    // Sans conversation, rien à chercher : la recherche du navigateur garde la main.
+    if (messages.length === 0 || document.querySelector("[role=dialog]")) return
+    event.preventDefault()
+    setFinding(true)
+    const input = document.querySelector<HTMLInputElement>("[data-find-input]")
+    input?.focus()
+    input?.select()
+  })
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => openFind(event)
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
 
   // Change l'adresse sans recharger la page : Next.js synchronise usePathname avec l'historique
   // du navigateur, et les boutons précédent / suivant fonctionnent.
@@ -532,6 +567,28 @@ export function Chat() {
             {title ?? (project ? project.name : "New chat")}
           </h1>
           <div className="ml-auto flex items-center gap-2">
+            {finding ? (
+              <FindBar
+                query={findQuery}
+                onQueryChange={setFindQuery}
+                count={find.count}
+                index={find.index}
+                onNext={find.next}
+                onPrevious={find.previous}
+                onClose={closeFind}
+              />
+            ) : (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setFinding(true)}
+                disabled={messages.length === 0}
+                aria-label="Find in this chat"
+                title="Find in this chat (Ctrl+F)"
+              >
+                <Search />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="icon"
