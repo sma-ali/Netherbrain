@@ -5,6 +5,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 
 import { buttonVariants } from "@/components/ui/button"
+import { isActive } from "@/lib/routes"
 import { cn } from "@/lib/utils"
 
 const LINKS = [
@@ -27,7 +28,7 @@ export function AppNav({ compact = false, className }: { compact?: boolean; clas
       className={cn("flex", compact ? "gap-1" : "flex-col gap-0.5", className)}
     >
       {LINKS.map(({ href, label, icon: Icon }) => {
-        const active = pathname === href
+        const active = isActive(pathname, href)
         return (
           <Link
             key={href}

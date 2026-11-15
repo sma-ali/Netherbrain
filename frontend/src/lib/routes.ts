@@ -13,3 +13,9 @@ export function chatPath(conversationId: string | null, projectId: string | null
   if (conversationId) return `/c/${encodeURIComponent(conversationId)}`
   return projectId ? `/?project=${encodeURIComponent(projectId)}` : "/"
 }
+
+/** L'onglet de navigation à surligner : une conversation ouverte (/c/<id>) reste sous Chat. */
+export function isActive(pathname: string, href: string): boolean {
+  if (href === "/") return pathname === "/" || pathname.startsWith("/c/")
+  return pathname === href || pathname.startsWith(`${href}/`)
+}

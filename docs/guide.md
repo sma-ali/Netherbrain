@@ -26,7 +26,9 @@ Chaque conversation a son adresse, `http://localhost:3000/c/<id>` : recharger la
 on peut la garder en favori ou l'ouvrir dans un nouvel onglet (clic du milieu dans la barre
 latérale), et les boutons précédent / suivant du navigateur passent d'une conversation à
 l'autre. Une nouvelle conversation dans un projet a l'adresse `/?project=<id>`. L'adresse change
-sans recharger la page (`history.pushState`, que Next.js synchronise avec son routeur).
+sans recharger la page (`history.pushState`, que Next.js synchronise avec son routeur). Le nom
+Netherbrain, en haut de la barre latérale, ramène à l'accueil (une nouvelle conversation),
+et l'onglet Chat reste surligné dans une conversation ouverte.
 
 Le conteneur de l'API joint Ollama via `host.docker.internal`. Sous Linux, Ollama n'écoute par
 défaut que sur `127.0.0.1`, que les conteneurs ne peuvent pas joindre : définissez
