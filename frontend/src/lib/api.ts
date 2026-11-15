@@ -903,9 +903,17 @@ export async function fetchVoiceStatus(signal?: AbortSignal): Promise<VoiceStatu
 }
 
 /** Transcrit un enregistrement du micro, sur la machine (Whisper). */
-export async function transcribeAudio(audio: Blob, signal?: AbortSignal): Promise<string> {
+/**
+ * Transcrit un enregistrement. `draft` : aperçu pendant qu'on parle (rapide, dernières secondes
+ * seulement), refusé avec une erreur 409 si une autre transcription tourne déjà.
+ */
+export async function transcribeAudio(
+  audio: Blob,
+  { signal, draft = false }: { signal?: AbortSignal; draft?: boolean } = {},
+): Promise<string> {
   const form = new FormData()
   form.append("audio", audio, audio.type.includes("ogg") ? "dictee.ogg" : "dictee.webm")
+  if (draft) form.append("draft", "true")
   const response = await request("/api/voice/transcribe", { method: "POST", body: form, signal })
   const body: { text: string } = await response.json()
   return body.text

@@ -111,7 +111,7 @@ npm run build                # build de production + vérification des types
 | GET     | `/api/quality/models` | Avis, notes par tâche et fiabilité de l'agent, par modèle |
 | POST    | `/api/comparisons/{id}/judge` | Fait noter les réponses par un modèle juge (`{provider, model}`) |
 | GET     | `/api/voice` | La dictée est-elle disponible, avec quel modèle Whisper |
-| POST    | `/api/voice/transcribe` | Transcrit un enregistrement (`audio`, `language` facultatif) |
+| POST    | `/api/voice/transcribe` | Transcrit un enregistrement (`audio`, `language` facultatif ; `draft` : aperçu rapide, 409 si occupé) |
 | GET     | `/api/bench` | Questions du banc et derniers passages, avec leurs résultats |
 | POST    | `/api/bench/cases` | Ajoute une question (`{prompt, check_kind, check_value, reference}`) |
 | PUT / DELETE | `/api/bench/cases/{id}` | Modifie ou supprime une question |

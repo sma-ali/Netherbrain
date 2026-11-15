@@ -6,6 +6,10 @@ export type VoiceState = "idle" | "recording" | "transcribing"
 
 // Un oubli de micro ouvert ne doit pas enregistrer indéfiniment.
 const MAX_SECONDS = 300
+// L'aperçu de ce que Whisper entend, rafraîchi pendant qu'on parle.
+const DRAFT_EVERY_MS = 2000
+// Au-delà, l'aperçu ne montre que la fin (l'API ne retranscrit que les 30 dernières secondes).
+export const DRAFT_WINDOW_S = 30
 
 /** Le format que le navigateur sait enregistrer : Opus en WebM (Chrome, Firefox) ou en Ogg. */
 function recordingType(): string | undefined {
@@ -25,7 +29,10 @@ export function useVoiceInput(onText: (text: string) => void) {
   const [state, setState] = useState<VoiceState>("idle")
   const [seconds, setSeconds] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  // Ce que Whisper a compris jusqu'ici, remplacé par le texte final à l'arrêt.
+  const [preview, setPreview] = useState("")
   const recorder = useRef<MediaRecorder | null>(null)
+  const chunks = useRef<Blob[]>([])
   const discard = useRef(false)
   // Un démarrage en cours (demande de permission) : un double clic n'ouvre pas deux micros.
   const starting = useRef(false)
@@ -50,9 +57,31 @@ export function useVoiceInput(onText: (text: string) => void) {
     if (state !== "recording") return
     const timer = setInterval(() => setSeconds((s) => s + 1), 1000)
     const limit = setTimeout(() => recorder.current?.stop(), MAX_SECONDS * 1000)
+    // L'aperçu : un seul à la fois, et l'API saute celui qui tomberait pendant un autre.
+    const controller = new AbortController()
+    let pending = false
+    const draft = setInterval(() => {
+      const media = recorder.current
+      if (pending || !media || chunks.current.length === 0) return
+      pending = true
+      transcribeAudio(new Blob(chunks.current, { type: media.mimeType }), {
+        signal: controller.signal,
+        draft: true,
+      })
+        .then((text) => {
+          if (recorder.current === media) setPreview(text.trim())
+        })
+        // Un aperçu raté ne dit rien : le texte final suit de toute façon.
+        .catch(() => {})
+        .finally(() => {
+          pending = false
+        })
+    }, DRAFT_EVERY_MS)
     return () => {
       clearInterval(timer)
       clearTimeout(limit)
+      clearInterval(draft)
+      controller.abort()
     }
   }, [state])
 
@@ -82,31 +111,37 @@ export function useVoiceInput(onText: (text: string) => void) {
       setError(err instanceof Error ? err.message : String(err))
       return
     }
-    const chunks: Blob[] = []
-    media.ondataavailable = (event) => chunks.push(event.data)
+    chunks.current = []
+    media.ondataavailable = (event) => chunks.current.push(event.data)
     media.onstop = async () => {
       // Libère le micro (le voyant du navigateur s'éteint).
       release()
       recorder.current = null
-      if (discard.current || unmounted.current || chunks.length === 0) {
+      const recorded = chunks.current
+      chunks.current = []
+      if (discard.current || unmounted.current || recorded.length === 0) {
+        setPreview("")
         setState("idle")
         return
       }
       setState("transcribing")
       try {
-        const text = await transcribeAudio(new Blob(chunks, { type: media.mimeType }))
+        const text = await transcribeAudio(new Blob(recorded, { type: media.mimeType }))
         if (text.trim()) onText(text.trim())
         else setError("Nothing was heard")
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
       } finally {
+        setPreview("")
         setState("idle")
       }
     }
     discard.current = false
     recorder.current = media
     setSeconds(0)
-    media.start()
+    setPreview("")
+    // Un morceau par seconde : l'aperçu a de quoi transcrire sans attendre l'arrêt.
+    media.start(1000)
     setState("recording")
   }, [onText])
 
@@ -129,5 +164,5 @@ export function useVoiceInput(onText: (text: string) => void) {
     }
   }, [])
 
-  return { available, state, seconds, error, start, stop, cancel }
+  return { available, state, seconds, error, preview, start, stop, cancel }
 }

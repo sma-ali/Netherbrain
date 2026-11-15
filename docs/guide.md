@@ -241,7 +241,10 @@ métriques de chaque modèle.
 - **Dictée au micro** : le bouton micro de la zone de saisie enregistre, puis la voix est
   transcrite **sur la machine** par [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
   sur le processeur pour laisser la VRAM aux modèles de langage. Le texte s'ajoute à ce qui est
-  déjà saisi, sans être envoyé : on peut le relire. Échap annule une dictée. Le modèle
+  déjà saisi, sans être envoyé : on peut le relire. Échap annule une dictée. Pendant qu'on
+  parle, un **aperçu** montre ce que Whisper comprend, rafraîchi toutes les 2 secondes : un
+  passage plus rapide et moins précis, sur les 30 dernières secondes, remplacé par le texte
+  final à l'arrêt. Un aperçu qui tomberait pendant une autre transcription est sauté. Le modèle
   (`NETHERBRAIN_WHISPER_MODEL`, `small` par défaut, environ 3 s pour 10 s de voix) est
   téléchargé une fois depuis Hugging Face, puis plus rien ne sort de la machine. C'est une
   dépendance facultative (~440 Mo), incluse dans l'image Docker : hors Docker,

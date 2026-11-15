@@ -21,7 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
-import { useVoiceInput } from "@/hooks/use-voice-input"
+import { DRAFT_WINDOW_S, useVoiceInput, type VoiceState } from "@/hooks/use-voice-input"
 import { filesFromFolderInput, MAX_FILES, type PickedFile } from "@/lib/attachments"
 import { cn } from "@/lib/utils"
 
@@ -122,6 +122,13 @@ export function Composer({
         </p>
       )}
       {notices}
+      {voice.state !== "idle" && (
+        <VoicePreview
+          state={voice.state}
+          text={voice.preview}
+          truncated={voice.seconds > DRAFT_WINDOW_S}
+        />
+      )}
       <Textarea
         value={value}
         onChange={(event) => setValue(event.target.value)}
@@ -264,6 +271,44 @@ export function Composer({
         </div>
       </div>
     </form>
+  )
+}
+
+/** Ce que Whisper entend pendant qu'on parle : on voit tout de suite s'il comprend de travers. */
+function VoicePreview({
+  state,
+  text,
+  truncated,
+}: {
+  state: VoiceState
+  text: string
+  truncated: boolean
+}) {
+  return (
+    <div
+      aria-live="polite"
+      className="mx-3 mt-3 flex gap-2.5 rounded-xl border border-dashed bg-muted/40 px-3 py-2 text-sm"
+    >
+      <span
+        className={cn(
+          "mt-1.5 size-2 shrink-0 rounded-full",
+          state === "recording" ? "animate-pulse bg-destructive" : "bg-muted-foreground",
+        )}
+      />
+      <p className="min-w-0 flex-1 text-muted-foreground">
+        {text ? (
+          <span className="italic">
+            {truncated && "… "}
+            {text}
+          </span>
+        ) : state === "recording" ? (
+          "Listening…"
+        ) : null}
+        {state === "transcribing" && (
+          <span className="block text-xs not-italic">Writing the final transcript…</span>
+        )}
+      </p>
+    </div>
   )
 }
 
