@@ -376,10 +376,12 @@ métriques de chaque modèle.
   téléchargé une fois depuis Hugging Face, puis plus rien ne sort de la machine. C'est une
   dépendance facultative (~440 Mo), incluse dans l'image Docker : hors Docker,
   `uv sync --extra voice`. Sans elle, le bouton n'apparaît pas. Le navigateur n'autorise le
-  micro que sur `localhost` ou en HTTPS.
+  micro que sur `localhost` ou en HTTPS. Une dictée dure au plus 5 minutes : le navigateur
+  s'arrête de lui-même, et l'API refuse plus long (`NETHERBRAIN_WHISPER_MAX_SECONDS`, 300 s ;
+  `NETHERBRAIN_WHISPER_MAX_BYTES`, 10 Mo), la durée étant mesurée après décodage.
 - **Défilement libre** : pendant qu'une réponse s'écrit, remonter (molette, barre, clavier)
   décroche aussitôt la vue ; « Follow the answer » la recolle, comme redescendre tout en bas.
-- **Échap** arrête la réponse en cours. Chaque message et chaque réponse se copient d'un clic.
+- **Échap**, où que soit le focus dans la zone de saisie, arrête la réponse en cours. Chaque message et chaque réponse se copient d'un clic.
 - L'agent lance lui-même les vérifications que nomment les consignes du projet (tests, lint)
   après avoir modifié du code, et dit lesquelles il a lancées.
 
@@ -439,15 +441,21 @@ jamais d'erreur d'appréciation) :
 
 - `contains` : chaque ligne attendue doit figurer dans la réponse, sans tenir compte des
   majuscules ;
-- `regex` : une expression régulière que la réponse doit contenir ;
+- `regex` : une expression régulière que la réponse doit contenir (une expression qui
+  tourne plus d'une seconde compte comme ratée, au lieu de bloquer l'API) ;
 - `none` : pas de vérification automatique, seul un juge note.
 
 Un passage pose les questions une par une (un GPU local ne fait qu'une chose à la fois), en
-tâche de fond ; la page suit l'avancement. Un juge peut aussi noter chaque réponse, avec la
+tâche de fond ; la page suit l'avancement. Une question qui ne répond pas dans le délai
+(`NETHERBRAIN_BENCH_ANSWER_TIMEOUT`, 600 s par défaut) compte comme ratée, et le passage
+continue. Un juge peut aussi noter chaque réponse, avec la
 réponse de référence de la question s'il y en a une. Le tableau met les derniers passages côte
 à côte, et surligne en rouge une **régression** : une question réussie au passage précédent du
 même modèle puis ratée, ou une note du juge en baisse de 2 points ou plus. Les résultats
 comptent sur la page `/quality` : la note du juge, sinon la vérification (réussie = 1, ratée = 0).
+Une vérification ratée vaut 0 même si le juge a mis une bonne note : la réponse est fausse.
+Seul le **dernier** résultat de chaque question compte pour un modèle : relancer le banc ne
+double pas son poids.
 
 ## Catalogue des modèles et conseiller
 

@@ -11,7 +11,7 @@ import {
   Square,
   X,
 } from "lucide-react"
-import { useCallback, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -72,15 +72,21 @@ export function Composer({
     setDraft(text)
     onDraftChange?.(text)
   }
+  // Le texte courant, pour la dictée qui arrive plus tard (sans effet de bord dans un updater).
+  const valueRef = useRef(value)
+  useEffect(() => {
+    valueRef.current = value
+  }, [value])
   // La dictée s'ajoute au texte déjà saisi, sans l'envoyer : on peut la relire avant.
   const voice = useVoiceInput(
     useCallback(
-      (text: string) =>
-        setDraft((current) => {
-          const next = current.trim() ? `${current.trimEnd()} ${text}` : text
-          onDraftChange?.(next)
-          return next
-        }),
+      (text: string) => {
+        const current = valueRef.current
+        const next = current.trim() ? `${current.trimEnd()} ${text}` : text
+        valueRef.current = next
+        setDraft(next)
+        onDraftChange?.(next)
+      },
       [onDraftChange],
     ),
   )
@@ -100,6 +106,13 @@ export function Composer({
         event.preventDefault()
         submit()
       }}
+      onKeyDown={(event) => {
+        // Échap, où que soit le focus dans le formulaire (y compris sur le bouton micro) :
+        // annule la dictée en cours, sinon arrête la réponse qui s'écrit.
+        if (event.key !== "Escape") return
+        if (voice.state === "recording") voice.cancel()
+        else if (streaming) onStop()
+      }}
       className="rounded-2xl border bg-card/60 transition-colors focus-within:border-ring"
     >
       {attachments && <div className="px-3 pt-3">{attachments}</div>}
@@ -118,11 +131,6 @@ export function Composer({
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()
             submit()
-          }
-          // Échap : annule la dictée en cours, sinon arrête la réponse qui s'écrit.
-          if (event.key === "Escape") {
-            if (voice.state === "recording") voice.cancel()
-            else if (streaming) onStop()
           }
         }}
         onPaste={(event) => {

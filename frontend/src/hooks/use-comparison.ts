@@ -196,7 +196,7 @@ export function useComparison({ persist, onSaved }: UseComparisonOptions) {
     async (model: ModelInfo) => {
       if (comparisonId === null) return
       const detail = await judgeComparison(comparisonId, model)
-      if (requestedRef.current === comparisonId || requestedRef.current === null) setJudged(detail)
+      if (requestedRef.current === comparisonId) setJudged(detail)
     },
     [comparisonId],
   )

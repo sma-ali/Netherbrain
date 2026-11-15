@@ -51,7 +51,23 @@ export function useStickToBottom<T>(content: T, empty: boolean) {
   // La molette prévient avant le défilement : on décroche avant que le prochain token recolle.
   const onWheel = useCallback(
     (event: WheelEvent) => {
-      if (event.deltaY < 0 && stick.current) update(false)
+      const el = ref.current
+      if (!el || event.deltaY >= 0 || !stick.current) return
+      // Rien à faire défiler : la molette ne déplace pas la vue, donc ne décroche pas.
+      if (el.scrollHeight <= el.clientHeight) return
+      // La molette sur un bloc interne qui défile lui-même vers le haut (un long bloc de
+      // code, par exemple) ne bouge que ce bloc : la vue reste collée.
+      for (
+        let node = event.target as HTMLElement | null;
+        node && node !== el;
+        node = node.parentElement
+      ) {
+        if (node.scrollHeight > node.clientHeight && node.scrollTop > 0) {
+          const overflow = getComputedStyle(node).overflowY
+          if (overflow === "auto" || overflow === "scroll") return
+        }
+      }
+      update(false)
     },
     [update],
   )

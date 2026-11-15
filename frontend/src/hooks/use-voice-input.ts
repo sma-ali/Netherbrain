@@ -27,6 +27,10 @@ export function useVoiceInput(onText: (text: string) => void) {
   const [error, setError] = useState<string | null>(null)
   const recorder = useRef<MediaRecorder | null>(null)
   const discard = useRef(false)
+  // Un démarrage en cours (demande de permission) : un double clic n'ouvre pas deux micros.
+  const starting = useRef(false)
+  // La page a été quittée : un micro accordé après coup est aussitôt refermé.
+  const unmounted = useRef(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -53,6 +57,8 @@ export function useVoiceInput(onText: (text: string) => void) {
   }, [state])
 
   const start = useCallback(async () => {
+    if (starting.current || recorder.current) return
+    starting.current = true
     setError(null)
     let stream: MediaStream
     try {
@@ -60,15 +66,29 @@ export function useVoiceInput(onText: (text: string) => void) {
     } catch {
       setError("Microphone access was refused")
       return
+    } finally {
+      starting.current = false
     }
-    const media = new MediaRecorder(stream, { mimeType: recordingType() })
+    const release = () => stream.getTracks().forEach((track) => track.stop())
+    if (unmounted.current) {
+      release()
+      return
+    }
+    let media: MediaRecorder
+    try {
+      media = new MediaRecorder(stream, { mimeType: recordingType() })
+    } catch (err) {
+      release()
+      setError(err instanceof Error ? err.message : String(err))
+      return
+    }
     const chunks: Blob[] = []
     media.ondataavailable = (event) => chunks.push(event.data)
     media.onstop = async () => {
       // Libère le micro (le voyant du navigateur s'éteint).
-      stream.getTracks().forEach((track) => track.stop())
+      release()
       recorder.current = null
-      if (discard.current || chunks.length === 0) {
+      if (discard.current || unmounted.current || chunks.length === 0) {
         setState("idle")
         return
       }
@@ -99,8 +119,15 @@ export function useVoiceInput(onText: (text: string) => void) {
     recorder.current?.stop()
   }, [])
 
-  // Quitter la page en pleine dictée coupe le micro.
-  useEffect(() => () => recorder.current?.stop(), [])
+  // Quitter la page en pleine dictée coupe le micro, sans rien transcrire.
+  useEffect(() => {
+    unmounted.current = false
+    return () => {
+      unmounted.current = true
+      discard.current = true
+      recorder.current?.stop()
+    }
+  }, [])
 
   return { available, state, seconds, error, start, stop, cancel }
 }
