@@ -21,6 +21,14 @@ dependencies = [
     "uvicorn[standard]>=0.52.4",
 ]
 
+[project.optional-dependencies]
+# Dictée au micro, transcrite sur la machine (Whisper, sur le processeur). Facultatif : ~440 Mo.
+voice = [
+    "faster-whisper>=1.2.1",
+    # PyAV 19 n'accepte plus l'option metadata_errors que faster-whisper 1.2 lui passe.
+    "av>=15.1,<19",
+]
+
 [build-system]
 requires = ["uv_build>=0.12.13,<0.13.0"]
 build-backend = "uv_build"

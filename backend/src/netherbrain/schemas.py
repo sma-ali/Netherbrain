@@ -506,6 +506,20 @@ class ComparisonDetail(BaseModel):
     results: list[ComparisonResultOut]
 
 
+# --- Dictée ---
+
+
+class VoiceStatus(BaseModel):
+    available: bool
+    model: str
+
+
+class TranscriptOut(BaseModel):
+    text: str
+    language: str | None = None
+    duration_s: float
+
+
 # --- Banc d'essai ---
 
 CheckKind = Literal["none", "contains", "regex"]

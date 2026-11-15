@@ -889,3 +889,24 @@ export async function stopBenchRun(id: string): Promise<void> {
 export async function deleteBenchRun(id: string): Promise<void> {
   await request(`/api/bench/runs/${id}`, { method: "DELETE" })
 }
+
+// --- Dictée ---
+
+export interface VoiceStatus {
+  available: boolean
+  model: string
+}
+
+export async function fetchVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus> {
+  const response = await request("/api/voice", { signal })
+  return response.json()
+}
+
+/** Transcrit un enregistrement du micro, sur la machine (Whisper). */
+export async function transcribeAudio(audio: Blob, signal?: AbortSignal): Promise<string> {
+  const form = new FormData()
+  form.append("audio", audio, audio.type.includes("ogg") ? "dictee.ogg" : "dictee.webm")
+  const response = await request("/api/voice/transcribe", { method: "POST", body: form, signal })
+  const body: { text: string } = await response.json()
+  return body.text
+}

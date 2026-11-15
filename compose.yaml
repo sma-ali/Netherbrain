@@ -51,6 +51,8 @@ services:
           # Dossier absent : une erreur claire, plutôt qu'un dossier créé par root, où ni vous
           # ni l'API ne pourriez écrire.
           create_host_path: false
+      # Le modèle Whisper de la dictée, téléchargé une seule fois.
+      - whisper:/home/netherbrain/.cache/huggingface
     extra_hosts:
       - "host.docker.internal:host-gateway" # intégré à Docker Desktop, nécessaire sous Linux
     depends_on:
@@ -74,3 +76,4 @@ services:
 volumes:
   # Volume nommé : les données survivent à `docker compose down` (mais pas à `down -v`).
   pgdata:
+  whisper:

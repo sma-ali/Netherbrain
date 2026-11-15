@@ -37,6 +37,7 @@ Développement en cours. Jalon actuel : **un agent de code sûr et lisible**.
 - [x] Garde-fou : pendant la saisie, le chat prévient quand un autre modèle ferait nettement mieux
 - [x] Juge : un modèle note les réponses d'une comparaison, anonymes et mélangées
 - [x] Banc d'essai : vos questions rejouées sur un modèle, vérifiées par du code, régressions signalées
+- [x] Dictée au micro, transcrite sur la machine (Whisper) ; défilement libre pendant une longue réponse
 
 ## Architecture
 
@@ -365,6 +366,23 @@ Le délai avant le premier token d'un modèle local inclut son chargement en VRA
 Chaque comparaison est enregistrée : on la retrouve dans l'historique, avec la réponse et les
 métriques de chaque modèle.
 
+## Confort du chat
+
+- **Dictée au micro** : le bouton micro de la zone de saisie enregistre, puis la voix est
+  transcrite **sur la machine** par [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
+  sur le processeur pour laisser la VRAM aux modèles de langage. Le texte s'ajoute à ce qui est
+  déjà saisi, sans être envoyé : on peut le relire. Échap annule une dictée. Le modèle
+  (`NETHERBRAIN_WHISPER_MODEL`, `small` par défaut, environ 3 s pour 10 s de voix) est
+  téléchargé une fois depuis Hugging Face, puis plus rien ne sort de la machine. C'est une
+  dépendance facultative (~440 Mo), incluse dans l'image Docker : hors Docker,
+  `uv sync --extra voice`. Sans elle, le bouton n'apparaît pas. Le navigateur n'autorise le
+  micro que sur `localhost` ou en HTTPS.
+- **Défilement libre** : pendant qu'une réponse s'écrit, remonter (molette, barre, clavier)
+  décroche aussitôt la vue ; « Follow the answer » la recolle, comme redescendre tout en bas.
+- **Échap** arrête la réponse en cours. Chaque message et chaque réponse se copient d'un clic.
+- L'agent lance lui-même les vérifications que nomment les consignes du projet (tests, lint)
+  après avoir modifié du code, et dit lesquelles il a lancées.
+
 ## Qualité mesurée
 
 Sous chaque réponse : copier, 👍 ou 👎. Un 👎 propose d'en dire la raison en un clic
@@ -495,6 +513,8 @@ ou en sélectionner plusieurs pour les comparer.
 | GET     | `/api/quality/models` | Avis, notes par tâche et fiabilité de l'agent, par modèle |
 | GET     | `/api/catalog` | Fiches des modèles (taille, contexte, capacités) et mesures réelles |
 | POST    | `/api/comparisons/{id}/judge` | Fait noter les réponses par un modèle juge (`{provider, model}`) |
+| GET     | `/api/voice` | La dictée est-elle disponible, avec quel modèle Whisper |
+| POST    | `/api/voice/transcribe` | Transcrit un enregistrement (`audio`, `language` facultatif) |
 | GET     | `/api/bench` | Questions du banc et derniers passages, avec leurs résultats |
 | POST    | `/api/bench/cases` | Ajoute une question (`{prompt, check_kind, check_value, reference}`) |
 | PUT / DELETE | `/api/bench/cases/{id}` | Modifie ou supprime une question |

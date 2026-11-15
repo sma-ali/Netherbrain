@@ -92,6 +92,16 @@ class Settings(BaseSettings):
     # False : l'agent ne peut que lire et modifier des fichiers, sans lancer de commande.
     agent_allow_commands: bool = True
 
+    # --- Dictée au micro (dépendance facultative « voice ») ---
+    # Le modèle Whisper : tiny, base, small, medium, large-v3-turbo… Plus gros, plus juste et
+    # plus lent. Téléchargé une fois depuis Hugging Face, puis tout reste sur la machine.
+    whisper_model: str = "small"
+    # Sur le processeur par défaut : la VRAM reste aux modèles de langage.
+    whisper_device: str = "cpu"
+    whisper_compute_type: str = "int8"
+    # Au-delà, l'enregistrement est refusé (un oubli de micro ouvert, par exemple).
+    whisper_max_bytes: int = 25_000_000
+
     cors_origins: list[str] = ["http://localhost:3000"]
 
 

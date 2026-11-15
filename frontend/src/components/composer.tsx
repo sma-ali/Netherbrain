@@ -1,7 +1,17 @@
 "use client"
 
-import { ArrowUp, FolderUp, Paperclip, Plus, Square, X } from "lucide-react"
-import { useRef, useState, type ReactNode } from "react"
+import {
+  ArrowUp,
+  FolderUp,
+  LoaderCircle,
+  Mic,
+  MicOff,
+  Paperclip,
+  Plus,
+  Square,
+  X,
+} from "lucide-react"
+import { useCallback, useRef, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -11,6 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
+import { useVoiceInput } from "@/hooks/use-voice-input"
 import { filesFromFolderInput, MAX_FILES, type PickedFile } from "@/lib/attachments"
 import { cn } from "@/lib/utils"
 
@@ -61,6 +72,18 @@ export function Composer({
     setDraft(text)
     onDraftChange?.(text)
   }
+  // La dictée s'ajoute au texte déjà saisi, sans l'envoyer : on peut la relire avant.
+  const voice = useVoiceInput(
+    useCallback(
+      (text: string) =>
+        setDraft((current) => {
+          const next = current.trim() ? `${current.trimEnd()} ${text}` : text
+          onDraftChange?.(next)
+          return next
+        }),
+      [onDraftChange],
+    ),
+  )
   const filesInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
   const canSend = !disabled && !streaming && !busy && !blocked && value.trim() !== ""
@@ -95,6 +118,11 @@ export function Composer({
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()
             submit()
+          }
+          // Échap : annule la dictée en cours, sinon arrête la réponse qui s'écrit.
+          if (event.key === "Escape") {
+            if (voice.state === "recording") voice.cancel()
+            else if (streaming) onStop()
           }
         }}
         onPaste={(event) => {
@@ -167,7 +195,43 @@ export function Composer({
           </>
         )}
         {toolbar}
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-1.5">
+          {voice.error && voice.state === "idle" && (
+            <span role="status" className="text-xs text-destructive">
+              {voice.error}
+            </span>
+          )}
+          {voice.state === "recording" && (
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="size-2 animate-pulse rounded-full bg-destructive" />
+              {Math.floor(voice.seconds / 60)}:{String(voice.seconds % 60).padStart(2, "0")}
+            </span>
+          )}
+          {voice.available && (
+            <Button
+              type="button"
+              size="icon"
+              variant={voice.state === "recording" ? "destructive" : "ghost"}
+              disabled={disabled || voice.state === "transcribing"}
+              onClick={() => (voice.state === "recording" ? voice.stop() : void voice.start())}
+              aria-label={voice.state === "recording" ? "Stop and transcribe" : "Dictate"}
+              title={
+                voice.state === "recording"
+                  ? "Stop and transcribe (Esc cancels)"
+                  : voice.state === "transcribing"
+                    ? "Transcribing on your machine…"
+                    : "Dictate: transcribed on your machine"
+              }
+            >
+              {voice.state === "transcribing" ? (
+                <LoaderCircle className="animate-spin" />
+              ) : voice.state === "recording" ? (
+                <MicOff />
+              ) : (
+                <Mic />
+              )}
+            </Button>
+          )}
           {streaming ? (
             <Button
               type="button"
