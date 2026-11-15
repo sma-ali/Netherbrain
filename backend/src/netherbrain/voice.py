@@ -64,13 +64,21 @@ class WhisperTranscriber:
     """faster-whisper, chargé au premier usage ; un seul appel à la fois (il occupe le CPU)."""
 
     def __init__(
-        self, model: str, device: str, compute_type: str, max_seconds: float = 300
+        self,
+        model: str,
+        device: str,
+        compute_type: str,
+        max_seconds: float = 300,
+        draft_model: str = "",
     ) -> None:
         self.model_name = model
+        # Les aperçus passent par un modèle plus léger : plus vite à l'écran, moins précis.
+        self.draft_model_name = draft_model or model
         self._max_seconds = max_seconds
         self._device = device
         self._compute_type = compute_type
-        self._model: Any = None
+        # Chaque modèle chargé, par nom : l'aperçu et le final peuvent en utiliser deux.
+        self._models: dict[str, Any] = {}
         self._lock = threading.Lock()
 
     def transcribe(
@@ -85,7 +93,7 @@ class WhisperTranscriber:
             self._lock.release()
 
     def _transcribe(self, audio: bytes, language: str | None, draft: bool) -> Transcript:
-        model = self._load()
+        model = self._load(self.model_for(draft))
         from faster_whisper import decode_audio
 
         # Décoder d'abord, pour connaître la durée : quelques Mo d'audio très compressé
@@ -106,8 +114,12 @@ class WhisperTranscriber:
         text = " ".join(segment.text.strip() for segment in segments).strip()
         return Transcript(text=text, language=info.language, duration_s=info.duration)
 
-    def _load(self) -> Any:
-        if self._model is None:
+    def model_for(self, draft: bool) -> str:
+        """Le modèle qui transcrit : le plus léger pour un aperçu."""
+        return self.draft_model_name if draft else self.model_name
+
+    def _load(self, name: str) -> Any:
+        if name not in self._models:
             try:
                 from faster_whisper import WhisperModel
             except ImportError as exc:
@@ -115,11 +127,11 @@ class WhisperTranscriber:
                     "Voice input is not installed: uv sync --extra voice"
                 ) from exc
             try:
-                self._model = WhisperModel(
-                    self.model_name, device=self._device, compute_type=self._compute_type
+                self._models[name] = WhisperModel(
+                    name, device=self._device, compute_type=self._compute_type
                 )
             except Exception as exc:
                 raise VoiceModelError(
-                    f"The Whisper model {self.model_name} could not be loaded: {exc}"
+                    f"The Whisper model {name} could not be loaded: {exc}"
                 ) from exc
-        return self._model
+        return self._models[name]

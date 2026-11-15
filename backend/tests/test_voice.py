@@ -125,3 +125,11 @@ def test_a_draft_never_waits_for_the_lock():
             whisper.transcribe(b"audio", draft=True)
     finally:
         whisper._lock.release()
+
+
+def test_drafts_use_the_lighter_model():
+    whisper = WhisperTranscriber("small", "cpu", "int8", draft_model="base")
+    assert whisper.model_for(draft=True) == "base"
+    assert whisper.model_for(draft=False) == "small"
+    # Sans modèle d'aperçu, le même que le final.
+    assert WhisperTranscriber("small", "cpu", "int8").model_for(draft=True) == "small"

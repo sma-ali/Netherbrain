@@ -5,9 +5,10 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Annotated
 
 import anyio
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
@@ -54,9 +55,11 @@ from netherbrain.schemas import (
     CompactRequest,
     CompactResult,
     ConversationDetail,
+    ConversationMatch,
     ConversationSummary,
     CreateConversationRequest,
     RateMessageRequest,
+    RenameConversationRequest,
     RevertConflict,
     RevertResult,
     SendMessageRequest,
@@ -126,6 +129,21 @@ async def create_conversation(
     return ConversationSummary.model_validate(conversation)
 
 
+@router.get("/search")
+async def search_conversations(
+    session: DbSession, q: Annotated[str, Query(min_length=1, max_length=200)]
+) -> list[ConversationMatch]:
+    """Cherche dans les titres et les messages ; chaque résultat porte le passage trouvé."""
+    query = q.strip()
+    if not query:
+        return []
+    found = await ConversationRepository(session).search(query)
+    return [
+        ConversationMatch.model_validate(conversation).model_copy(update={"snippet": excerpt})
+        for conversation, excerpt in found
+    ]
+
+
 @router.get("/{conversation_id}")
 async def get_conversation(conversation_id: uuid.UUID, session: DbSession) -> ConversationDetail:
     repository = ConversationRepository(session)
@@ -136,6 +154,19 @@ async def get_conversation(conversation_id: uuid.UUID, session: DbSession) -> Co
     for message in detail.messages:
         message.changes = changes.get(message.id, 0)
     return detail
+
+
+@router.patch("/{conversation_id}")
+async def rename_conversation(
+    conversation_id: uuid.UUID, request: RenameConversationRequest, session: DbSession
+) -> ConversationSummary:
+    """Renomme la conversation ; le titre choisi n'est plus jamais remplacé automatiquement."""
+    conversation = await session.get(Conversation, conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    conversation.title = request.title
+    await session.commit()
+    return ConversationSummary.model_validate(conversation)
 
 
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)

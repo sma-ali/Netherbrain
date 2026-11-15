@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from netherbrain.api.deps import get_session_factory
 from netherbrain.db.models import Message
-from netherbrain.db.repository import make_title
+from netherbrain.db.repository import make_title, snippet
 from netherbrain.db.session import create_engine
 from netherbrain.main import app
 from netherbrain.schemas import ReasoningEvent, TokenEvent, UsageEvent
@@ -169,3 +169,71 @@ def test_a_database_outage_returns_503(client):
 )
 def test_make_title(content, expected):
     assert make_title(content) == expected
+
+
+def test_renaming_keeps_the_chosen_title(client, use_providers):
+    use_providers(FakeProvider(events=[TokenEvent(content="ok")]))
+    conversation_id = new_conversation(client)
+    send(client, conversation_id, "Premier message")
+
+    response = client.patch(
+        f"/api/conversations/{conversation_id}", json={"title": "  Mon   titre  "}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Mon titre"
+    # Un nouveau message ne remplace pas le titre choisi.
+    send(client, conversation_id, "Deuxième message")
+    assert client.get(f"/api/conversations/{conversation_id}").json()["title"] == "Mon titre"
+
+
+def test_renaming_rejects_a_blank_title_and_an_unknown_conversation(client, use_providers):
+    use_providers(FakeProvider(events=[TokenEvent(content="ok")]))
+    conversation_id = new_conversation(client)
+
+    assert (
+        client.patch(f"/api/conversations/{conversation_id}", json={"title": "  "}).status_code
+        == 422
+    )
+    assert client.patch(f"/api/conversations/{MISSING_ID}", json={"title": "x"}).status_code == 404
+
+
+def test_search_finds_titles_and_messages_with_an_excerpt(client, use_providers):
+    use_providers(FakeProvider(events=[TokenEvent(content="La réponse parle de Kubernetes.")]))
+    by_answer = new_conversation(client)
+    send(client, by_answer, "Une question sur le déploiement")
+    use_providers(FakeProvider(events=[TokenEvent(content="ok")]))
+    by_title = new_conversation(client)
+    send(client, by_title, "Autre chose")
+    client.patch(f"/api/conversations/{by_title}", json={"title": "Notes kubernetes"})
+    unrelated = new_conversation(client)
+    send(client, unrelated, "Rien à voir")
+
+    results = client.get("/api/conversations/search", params={"q": "KUBERNETES"}).json()
+
+    # Les plus récentes d'abord ; sans message qui correspond, pas d'extrait.
+    assert [(r["id"], r["snippet"]) for r in results] == [
+        (by_title, None),
+        (by_answer, "La réponse parle de Kubernetes."),
+    ]
+
+
+def test_search_takes_like_wildcards_literally(client, use_providers):
+    use_providers(FakeProvider(events=[TokenEvent(content="ok")]))
+    conversation_id = new_conversation(client)
+    send(client, conversation_id, "100% sûr")
+    other = new_conversation(client)
+    send(client, other, "100 fois")
+
+    results = client.get("/api/conversations/search", params={"q": "100%"}).json()
+
+    assert [r["id"] for r in results] == [conversation_id]
+    assert client.get("/api/conversations/search", params={"q": ""}).status_code == 422
+
+
+def test_snippet_centres_on_the_match():
+    text = "a" * 100 + " cible " + "b" * 100
+    excerpt = snippet(text, "CIBLE", radius=10)
+    assert excerpt.startswith("…") and excerpt.endswith("…")
+    assert "cible" in excerpt
+    assert len(excerpt) <= 2 + 10 + len("cible") + 10

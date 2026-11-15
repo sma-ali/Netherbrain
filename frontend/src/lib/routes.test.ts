@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { chatPath, conversationIdFromPath } from "./routes"
+import { chatPath, conversationIdFromPath, isActive } from "./routes"
 
 const id = "01a0ac8c-c2f9-75be-84a2-ee72a8bf587f"
 
@@ -23,5 +23,20 @@ describe("conversation addresses", () => {
 
   it("round-trips", () => {
     expect(conversationIdFromPath(chatPath(id))).toBe(id)
+  })
+})
+
+describe("active navigation tab", () => {
+  it("keeps Chat active inside a conversation", () => {
+    expect(isActive("/", "/")).toBe(true)
+    expect(isActive(`/c/${id}`, "/")).toBe(true)
+    expect(isActive("/models", "/")).toBe(false)
+  })
+
+  it("matches the other pages and their sub-pages only", () => {
+    expect(isActive("/models", "/models")).toBe(true)
+    expect(isActive("/models/x", "/models")).toBe(true)
+    expect(isActive("/modelsx", "/models")).toBe(false)
+    expect(isActive("/", "/compare")).toBe(false)
   })
 })

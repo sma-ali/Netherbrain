@@ -6,8 +6,8 @@ export type VoiceState = "idle" | "recording" | "transcribing"
 
 // Un oubli de micro ouvert ne doit pas enregistrer indéfiniment.
 const MAX_SECONDS = 300
-// L'aperçu de ce que Whisper entend, rafraîchi pendant qu'on parle.
-const DRAFT_EVERY_MS = 2000
+// L'aperçu de ce que Whisper entend, rafraîchi pendant qu'on parle (un modèle plus léger).
+const DRAFT_EVERY_MS = 1500
 // Au-delà, l'aperçu ne montre que la fin (l'API ne retranscrit que les 30 dernières secondes).
 export const DRAFT_WINDOW_S = 30
 

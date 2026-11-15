@@ -10,7 +10,7 @@ import {
   ThumbsUp,
   TriangleAlert,
 } from "lucide-react"
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 
@@ -108,7 +108,9 @@ export function Message({
           >
             {/* react-markdown n'affiche jamais de HTML brut venant du modèle : pas de XSS. */}
             <div className="markdown">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{entry.text}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+                {entry.text}
+              </ReactMarkdown>
             </div>
           </TimelineItem>
         ),
@@ -333,12 +335,29 @@ function Sources({ sources }: { sources: Source[] }) {
   )
 }
 
-/** Copie un texte, et le confirme d'une coche pendant un instant. */
-function CopyButton({ text, label }: { text: string; label: string }) {
+/** Un bloc de code, avec son bouton pour le copier (visible au survol, comme sur Claude). */
+function CodeBlock({ node, className, ...props }: ComponentProps<"pre"> & { node?: unknown }) {
+  // L'arbre Markdown passé par react-markdown : à ne pas transmettre au <pre>.
+  void node
+  const pre = useRef<HTMLPreElement>(null)
+  return (
+    <div className="group/code relative">
+      <pre ref={pre} className={className} {...props} />
+      <div className="absolute top-1.5 right-1.5 rounded bg-background/80 opacity-0 backdrop-blur-sm transition-opacity group-hover/code:opacity-100 focus-within:opacity-100">
+        <CopyButton text={() => pre.current?.innerText ?? ""} label="Copy the code" />
+      </div>
+    </div>
+  )
+}
+
+const MARKDOWN_COMPONENTS = { pre: CodeBlock }
+
+/** Copie un texte (ou le lit au moment du clic), et le confirme d'une coche un instant. */
+function CopyButton({ text, label }: { text: string | (() => string); label: string }) {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(text)
+      await navigator.clipboard.writeText(typeof text === "function" ? text() : text)
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {

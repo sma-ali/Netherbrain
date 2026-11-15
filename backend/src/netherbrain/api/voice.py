@@ -24,9 +24,11 @@ router = APIRouter(prefix="/api/voice", tags=["voice"])
 
 
 @cache
-def _whisper(model: str, device: str, compute_type: str, max_seconds: float) -> WhisperTranscriber:
-    # Un seul modèle chargé pour toute l'API, gardé entre les requêtes.
-    return WhisperTranscriber(model, device, compute_type, max_seconds)
+def _whisper(
+    model: str, device: str, compute_type: str, max_seconds: float, draft_model: str
+) -> WhisperTranscriber:
+    # Un seul transcripteur pour toute l'API : ses modèles restent chargés entre les requêtes.
+    return WhisperTranscriber(model, device, compute_type, max_seconds, draft_model)
 
 
 def get_transcriber(settings: Annotated[Settings, Depends(get_settings)]) -> Transcriber:
@@ -35,6 +37,7 @@ def get_transcriber(settings: Annotated[Settings, Depends(get_settings)]) -> Tra
         settings.whisper_device,
         settings.whisper_compute_type,
         settings.whisper_max_seconds,
+        settings.whisper_draft_model,
     )
 
 
