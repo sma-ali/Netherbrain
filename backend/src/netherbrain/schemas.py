@@ -1,5 +1,6 @@
 """Contrats de données partagés par la couche API et les fournisseurs."""
 
+import re
 import uuid
 from datetime import datetime
 from typing import Any, Literal, Self
@@ -503,6 +504,89 @@ class ComparisonDetail(BaseModel):
     judgement: Judgement | None = None
     created_at: datetime
     results: list[ComparisonResultOut]
+
+
+# --- Banc d'essai ---
+
+CheckKind = Literal["none", "contains", "regex"]
+
+
+class BenchCaseIn(BaseModel):
+    """Une question du banc, et comment vérifier la réponse sans modèle quand c'est possible."""
+
+    prompt: str = Field(min_length=1, max_length=20_000)
+    # contains : chaque ligne de check_value doit figurer dans la réponse (sans tenir compte
+    # des majuscules) ; regex : check_value doit y être trouvée ; none : seul le juge note.
+    check_kind: CheckKind = "none"
+    check_value: str | None = Field(default=None, max_length=5_000)
+    reference: str | None = Field(default=None, max_length=20_000)
+
+    @model_validator(mode="after")
+    def a_check_needs_a_value(self) -> Self:
+        if self.check_kind != "none" and not (self.check_value or "").strip():
+            raise ValueError("This check needs a value")
+        if self.check_kind == "regex":
+            try:
+                re.compile(self.check_value or "")
+            except re.error as exc:
+                raise ValueError(f"Invalid regular expression: {exc}") from exc
+        return self
+
+
+class BenchCaseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    prompt: str
+    task: str | None = None
+    check_kind: CheckKind
+    check_value: str | None = None
+    reference: str | None = None
+    created_at: datetime
+
+
+class BenchRunRequest(BaseModel):
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    # Facultatif : un juge note aussi chaque réponse (plus lent, mais voit ce qu'un test rate).
+    judge_provider: str | None = None
+    judge_model: str | None = None
+    label: str | None = Field(default=None, max_length=200)
+
+
+class BenchResultOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    case_id: uuid.UUID
+    content: str
+    metrics: dict[str, Any] | None = None
+    error: str | None = None
+    passed: bool | None = None
+    judge_score: float | None = None
+    judge_notes: dict[str, str] | None = None
+
+
+class BenchRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    provider: str
+    model: str
+    judge_provider: str | None = None
+    judge_model: str | None = None
+    label: str | None = None
+    state: Literal["running", "done", "stopped", "error"]
+    error: str | None = None
+    created_at: datetime
+    finished_at: datetime | None = None
+    results: list[BenchResultOut] = Field(default_factory=list)
+
+
+class BenchOverview(BaseModel):
+    cases: list[BenchCaseOut]
+    # Les passages les plus récents d'abord.
+    runs: list[BenchRunOut]
 
 
 # --- Événements émis par un fournisseur pendant qu'il streame une réponse ---

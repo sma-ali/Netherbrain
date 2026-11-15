@@ -18,6 +18,7 @@ import { ProjectFoldersDialog } from "@/components/project-folders-dialog"
 import { AppNav } from "@/components/app-nav"
 import { AttachmentChips } from "@/components/attachment-chips"
 import { Composer, ComposerNotice } from "@/components/composer"
+import { BenchCaseDialog } from "@/components/bench-case-dialog"
 import { ConversationTree } from "@/components/conversation-tree"
 import { Message } from "@/components/message"
 import { ModelPicker } from "@/components/model-picker"
@@ -86,6 +87,8 @@ export function Chat() {
   const [agent, setAgent] = useState(true)
   // Le texte en cours de saisie : le garde-fou du modèle le lit.
   const [draft, setDraft] = useState("")
+  // Une question à garder dans le banc d'essai (fenêtre ouverte), ou null.
+  const [benchDraft, setBenchDraft] = useState<{ prompt: string } | null>(null)
 
   // Les fichiers joints partent avec le prochain message. Ils vivent côté serveur : sans
   // l'historique, on ne peut pas en joindre.
@@ -396,6 +399,7 @@ export function Chat() {
         onClose={() => setEditingFolders(null)}
         onChanged={() => projects.refresh()}
       />
+      <BenchCaseDialog draft={benchDraft} onClose={() => setBenchDraft(null)} />
 
       <div
         className="relative flex min-w-0 flex-1 flex-col"
@@ -457,6 +461,7 @@ export function Chat() {
                   streaming={streaming && index === messages.length - 1}
                   onApprove={approve}
                   onRate={rate}
+                  onAddToBench={(prompt) => setBenchDraft({ prompt })}
                 />
               ))
             )}

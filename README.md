@@ -36,6 +36,7 @@ Développement en cours. Jalon actuel : **un agent de code sûr et lisible**.
 - [x] Avis 👍/👎 sur chaque réponse et fiabilité de l'agent, notés par modèle et par type de tâche (`/quality`)
 - [x] Garde-fou : pendant la saisie, le chat prévient quand un autre modèle ferait nettement mieux
 - [x] Juge : un modèle note les réponses d'une comparaison, anonymes et mélangées
+- [x] Banc d'essai : vos questions rejouées sur un modèle, vérifiées par du code, régressions signalées
 
 ## Architecture
 
@@ -409,6 +410,27 @@ n'entre pas dans la page `/quality`. Les autres notes y comptent comme des avis,
 entre 0 et 1, dans le type de tâche de la question. Un juge local peut prendre une minute
 (`NETHERBRAIN_JUDGE_TIMEOUT`, 600 s par défaut).
 
+### Banc d'essai
+
+Le banc garde des questions pour les **reposer à un modèle** quand on en télécharge un nouveau
+ou qu'on change une consigne, et voir ce qui progresse ou casse. On y ajoute une question depuis
+le chat (survol d'un de vos messages, « Add to bench ») ou depuis la page `/quality`.
+
+Chaque question a sa vérification, faite **par du code** quand c'est possible (zéro token,
+jamais d'erreur d'appréciation) :
+
+- `contains` : chaque ligne attendue doit figurer dans la réponse, sans tenir compte des
+  majuscules ;
+- `regex` : une expression régulière que la réponse doit contenir ;
+- `none` : pas de vérification automatique, seul un juge note.
+
+Un passage pose les questions une par une (un GPU local ne fait qu'une chose à la fois), en
+tâche de fond ; la page suit l'avancement. Un juge peut aussi noter chaque réponse, avec la
+réponse de référence de la question s'il y en a une. Le tableau met les derniers passages côte
+à côte, et surligne en rouge une **régression** : une question réussie au passage précédent du
+même modèle puis ratée, ou une note du juge en baisse de 2 points ou plus. Les résultats
+comptent sur la page `/quality` : la note du juge, sinon la vérification (réussie = 1, ratée = 0).
+
 ## Catalogue des modèles et conseiller
 
 La page `/models` s'ouvre sur un **conseiller** : on décrit en une phrase ce qu'on veut faire
@@ -473,6 +495,12 @@ ou en sélectionner plusieurs pour les comparer.
 | GET     | `/api/quality/models` | Avis, notes par tâche et fiabilité de l'agent, par modèle |
 | GET     | `/api/catalog` | Fiches des modèles (taille, contexte, capacités) et mesures réelles |
 | POST    | `/api/comparisons/{id}/judge` | Fait noter les réponses par un modèle juge (`{provider, model}`) |
+| GET     | `/api/bench` | Questions du banc et derniers passages, avec leurs résultats |
+| POST    | `/api/bench/cases` | Ajoute une question (`{prompt, check_kind, check_value, reference}`) |
+| PUT / DELETE | `/api/bench/cases/{id}` | Modifie ou supprime une question |
+| POST    | `/api/bench/runs` | Lance un passage (`{provider, model, judge_provider, judge_model, label}`) |
+| POST    | `/api/bench/runs/{id}/stop` | Arrête le passage après la question en cours |
+| DELETE  | `/api/bench/runs/{id}` | Supprime un passage |
 | POST    | `/api/advisor/recommend` | Recommande des modèles pour une demande (`{query}`), avec leurs raisons |
 | POST    | `/api/advisor/check` | Garde-fou : le modèle choisi convient-il à ce message (`{provider, model, content, agent, images}`) |
 | GET     | `/api/advisor/benchmarks` | État des benchmarks en ligne : configurés, nombre de modèles, date |

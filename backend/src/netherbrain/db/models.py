@@ -270,3 +270,69 @@ class ModelBenchmark(Base):
     # source publie ses propres mesures.
     scores: Mapped[dict[str, Any]] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BenchCase(Base):
+    """Une question du banc d'essai, rejouée à chaque passage, avec de quoi vérifier la réponse."""
+
+    __tablename__ = "bench_cases"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid7)
+    prompt: Mapped[str] = mapped_column(Text)
+    task: Mapped[str | None] = mapped_column(String(32))
+    # none (seul le juge note), contains (chaque ligne doit figurer), ou regex.
+    check_kind: Mapped[str] = mapped_column(String(16), default="none", server_default="none")
+    check_value: Mapped[str | None] = mapped_column(Text)
+    # Une bonne réponse, que le juge prend comme référence.
+    reference: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BenchRun(Base):
+    """Un passage du banc : toutes ses questions posées à un modèle, l'une après l'autre."""
+
+    __tablename__ = "bench_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid7)
+    provider: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(200))
+    judge_provider: Mapped[str | None] = mapped_column(String(64))
+    judge_model: Mapped[str | None] = mapped_column(String(200))
+    # Pourquoi ce passage : « nouveau modèle », « consignes de l'agent modifiées »…
+    label: Mapped[str | None] = mapped_column(String(200))
+    # running, puis done, stopped ou error.
+    state: Mapped[str] = mapped_column(String(16), default="running", server_default="running")
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    results: Mapped[list[BenchResult]] = relationship(
+        order_by="BenchResult.id", lazy="raise", passive_deletes=True
+    )
+
+
+class BenchResult(Base):
+    """La réponse d'un modèle à une question du banc, vérifiée et notée."""
+
+    __tablename__ = "bench_results"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid7)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bench_runs.id", ondelete="CASCADE"), index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bench_cases.id", ondelete="CASCADE"), index=True
+    )
+    content: Mapped[str] = mapped_column(Text, default="", server_default="")
+    metrics: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql")
+    )
+    error: Mapped[str | None] = mapped_column(Text)
+    # La vérification automatique : True, False, ou None (pas de vérification pour ce cas).
+    passed: Mapped[bool | None]
+    judge_score: Mapped[float | None]
+    judge_notes: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql")
+    )

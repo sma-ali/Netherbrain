@@ -6,6 +6,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  FlaskConical,
   ThumbsDown,
   ThumbsUp,
   TriangleAlert,
@@ -41,17 +42,40 @@ interface MessageProps {
   onApprove?: ApproveHandler
   /** Votre avis sur la réponse : sans lui, pas de boutons 👍/👎. */
   onRate?: RateHandler
+  /** Garder une de vos questions dans le banc d'essai, pour la rejouer sur d'autres modèles. */
+  onAddToBench?: (prompt: string) => void
 }
 
-export function Message({ message, streaming, showModel = true, onApprove, onRate }: MessageProps) {
+export function Message({
+  message,
+  streaming,
+  showModel = true,
+  onApprove,
+  onRate,
+  onAddToBench,
+}: MessageProps) {
   if (message.role === "user") {
     return (
-      <div className="flex flex-col items-end gap-2">
+      <div className="group flex flex-col items-end gap-2">
         {message.attachments && message.attachments.length > 0 && (
           <AttachmentChips items={message.attachments} className="max-w-[85%] justify-end" large />
         )}
         <div className="max-w-[85%] rounded-2xl bg-secondary px-4 py-2.5 whitespace-pre-wrap">
           {message.content}
+        </div>
+        <div className="flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+          <CopyButton text={message.content} label="Copy the message" />
+          {onAddToBench && (
+            <button
+              type="button"
+              onClick={() => onAddToBench(message.content)}
+              className="flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+              title="Keep this question in the bench, to ask it again to other models"
+            >
+              <FlaskConical className="size-3.5" />
+              Add to bench
+            </button>
+          )}
         </div>
       </div>
     )
@@ -116,19 +140,9 @@ export function Message({ message, streaming, showModel = true, onApprove, onRat
 
 /** Copier la réponse, et donner son avis : il compte dans les notes du modèle. */
 function AnswerActions({ message, onRate }: { message: UIMessage; onRate?: RateHandler }) {
-  const [copied, setCopied] = useState(false)
   const [asking, setAsking] = useState(false)
   const canRate = onRate !== undefined && message.serverId !== undefined && message.model
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(message.content)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // Presse-papiers refusé (page non sécurisée) : rien à faire.
-    }
-  }
   const thumb = (rating: Rating) => {
     const cleared = message.rating === rating
     onRate?.(message.id, cleared ? null : rating)
@@ -139,9 +153,7 @@ function AnswerActions({ message, onRate }: { message: UIMessage; onRate?: RateH
   const button = "rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
   return (
     <div className="flex flex-wrap items-center gap-1">
-      <button type="button" className={button} onClick={copy} title="Copy the answer">
-        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-      </button>
+      <CopyButton text={message.content} label="Copy the answer" />
       {canRate && (
         <>
           <button
@@ -236,5 +248,30 @@ function Sources({ sources }: { sources: Source[] }) {
         </ol>
       </CollapsibleContent>
     </Collapsible>
+  )
+}
+
+/** Copie un texte, et le confirme d'une coche pendant un instant. */
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // Presse-papiers refusé (page non sécurisée) : rien à faire.
+    }
+  }
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      title={label}
+      aria-label={label}
+      className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+    >
+      {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+    </button>
   )
 }

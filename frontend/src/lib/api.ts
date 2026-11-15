@@ -796,3 +796,96 @@ async function errorMessage(response: Response): Promise<string> {
   }
   return `HTTP ${response.status} ${response.statusText}`
 }
+
+// --- Banc d'essai ---
+
+export type CheckKind = "none" | "contains" | "regex"
+
+export interface BenchCaseInput {
+  prompt: string
+  check_kind: CheckKind
+  check_value: string | null
+  reference: string | null
+}
+
+export interface BenchCase extends BenchCaseInput {
+  id: string
+  task: string | null
+  created_at: string
+}
+
+export interface BenchResult {
+  id: string
+  case_id: string
+  content: string
+  metrics: ChatMetrics | null
+  error: string | null
+  passed: boolean | null
+  judge_score: number | null
+  judge_notes: { strengths: string; weaknesses: string } | null
+}
+
+export interface BenchRun {
+  id: string
+  provider: string
+  model: string
+  judge_provider: string | null
+  judge_model: string | null
+  label: string | null
+  state: "running" | "done" | "stopped" | "error"
+  error: string | null
+  created_at: string
+  finished_at: string | null
+  results: BenchResult[]
+}
+
+export interface BenchOverview {
+  cases: BenchCase[]
+  runs: BenchRun[]
+}
+
+export async function fetchBench(signal?: AbortSignal): Promise<BenchOverview> {
+  const response = await request("/api/bench", { signal })
+  return response.json()
+}
+
+/** Ajoute une question au banc, ou la modifie quand `id` est donné. */
+export async function saveBenchCase(case_: BenchCaseInput, id?: string): Promise<BenchCase> {
+  const response = await request(id ? `/api/bench/cases/${id}` : "/api/bench/cases", {
+    method: id ? "PUT" : "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(case_),
+  })
+  return response.json()
+}
+
+export async function deleteBenchCase(id: string): Promise<void> {
+  await request(`/api/bench/cases/${id}`, { method: "DELETE" })
+}
+
+export async function startBenchRun(
+  model: ModelInfo,
+  judge: ModelInfo | null,
+  label: string | null,
+): Promise<BenchRun> {
+  const response = await request("/api/bench/runs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider: model.provider,
+      model: model.id,
+      judge_provider: judge?.provider ?? null,
+      judge_model: judge?.id ?? null,
+      label,
+    }),
+  })
+  return response.json()
+}
+
+export async function stopBenchRun(id: string): Promise<void> {
+  await request(`/api/bench/runs/${id}/stop`, { method: "POST" })
+}
+
+export async function deleteBenchRun(id: string): Promise<void> {
+  await request(`/api/bench/runs/${id}`, { method: "DELETE" })
+}

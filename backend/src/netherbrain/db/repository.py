@@ -12,6 +12,9 @@ from sqlalchemy.orm import selectinload, undefer
 from netherbrain.advisor.needs import needs_from_keywords
 from netherbrain.advisor.sources import BenchmarkEntry
 from netherbrain.db.models import (
+    BenchCase,
+    BenchResult,
+    BenchRun,
     Comparison,
     ComparisonResult,
     Conversation,
@@ -481,22 +484,26 @@ async def answer_rows(session: AsyncSession) -> list[AnswerRow]:
             Message.metrics["tokens_per_second"].as_float(),
         ).where(Message.role == "assistant", Message.provider.is_not(None))
     )
-    return [
-        AnswerRow(
-            provider=provider,
-            model=model,
-            task=task,
-            rating=rating,
-            reason=reason,
-            agent=calls is not None,
-            tool_calls=calls or 0,
-            tool_errors=errors or 0,
-            tool_denied=denied or 0,
-            failed=calls is not None and error is not None,
-            tokens_per_second=tps,
-        )
-        for provider, model, task, rating, reason, error, calls, errors, denied, tps in rows
-    ] + await _judged_rows(session)
+    return (
+        [
+            AnswerRow(
+                provider=provider,
+                model=model,
+                task=task,
+                rating=rating,
+                reason=reason,
+                agent=calls is not None,
+                tool_calls=calls or 0,
+                tool_errors=errors or 0,
+                tool_denied=denied or 0,
+                failed=calls is not None and error is not None,
+                tokens_per_second=tps,
+            )
+            for provider, model, task, rating, reason, error, calls, errors, denied, tps in rows
+        ]
+        + await _judged_rows(session)
+        + await _bench_rows(session)
+    )
 
 
 async def _judged_rows(session: AsyncSession) -> list[AnswerRow]:
@@ -520,3 +527,31 @@ async def _judged_rows(session: AsyncSession) -> list[AnswerRow]:
         # Une note de 1 à 10 ramenée entre 0 et 1.
         judged.append(AnswerRow(provider, model, task, judge=(score - 1) / 9))
     return judged
+
+
+async def _bench_rows(session: AsyncSession) -> list[AnswerRow]:
+    """Les réponses du banc : la note du juge, sinon la vérification automatique (1 ou 0)."""
+    rows = await session.execute(
+        select(
+            BenchRun.provider,
+            BenchRun.model,
+            BenchRun.judge_provider,
+            BenchRun.judge_model,
+            BenchCase.task,
+            BenchResult.judge_score,
+            BenchResult.passed,
+        )
+        .join(BenchRun, BenchRun.id == BenchResult.run_id)
+        .join(BenchCase, BenchCase.id == BenchResult.case_id)
+    )
+    signals = []
+    for provider, model, judge_provider, judge_model, task, score, passed in rows:
+        self_judged = (judge_provider, judge_model) == (provider, model)
+        if score is not None and not self_judged:
+            signal = (score - 1) / 9
+        elif passed is not None:
+            signal = 1.0 if passed else 0.0
+        else:
+            continue
+        signals.append(AnswerRow(provider, model, task, judge=signal))
+    return signals

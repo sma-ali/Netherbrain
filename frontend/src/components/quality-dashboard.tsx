@@ -4,6 +4,7 @@ import { RotateCw, ThumbsDown, ThumbsUp, Wrench } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 
 import { AppNav } from "@/components/app-nav"
+import { BenchPanel } from "@/components/bench-panel"
 import { Sidebar } from "@/components/sidebar"
 import { Button } from "@/components/ui/button"
 import { fetchModelsQuality, type ModelQuality } from "@/lib/api"
@@ -55,7 +56,8 @@ export function QualityDashboard() {
         </header>
 
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6">
+          <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-6">
+            <BenchPanel onChanged={retry} />
             <section className="flex flex-col gap-3">
               <div>
                 <h2 className="font-semibold tracking-tight">Models, measured on your use</h2>
