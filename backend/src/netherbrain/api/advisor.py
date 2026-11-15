@@ -2,30 +2,37 @@
 
 import asyncio
 import logging
+from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, status
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from netherbrain.advisor.check import check_model
 from netherbrain.advisor.matching import BenchmarkIndex
 from netherbrain.advisor.needs import needs_from_keywords
 from netherbrain.advisor.scoring import Role, Scored, build_candidates, recommend_models
-from netherbrain.advisor.sources import SOURCE_NAME, SOURCE_URL, BenchmarkError
+from netherbrain.advisor.sources import SOURCE_NAME, SOURCE_URL, BenchmarkEntry, BenchmarkError
 from netherbrain.advisor.sync import is_stale, load_benchmarks, sync_benchmarks, sync_quietly
 from netherbrain.advisor.understand import pick_advisor_model, understand
 from netherbrain.api.deps import BenchmarksClientDep, Registry, SessionFactory, SettingsDep
 from netherbrain.config import Settings
-from netherbrain.db.repository import model_stats
+from netherbrain.db.repository import answer_rows, model_stats
 from netherbrain.providers import (
     ProviderError,
     ProviderRegistry,
     ProviderResult,
     UnknownProviderError,
 )
+from netherbrain.quality.stats import summarize
 from netherbrain.schemas import (
     BenchmarksStatus,
     ModelCard,
+    ModelCheck,
+    ModelCheckRequest,
     ModelPick,
+    ModelQuality,
     ModelStats,
     Needs,
     Recommendation,
@@ -83,15 +90,7 @@ async def recommend(
     cards = [card for result in results for card in result.items]
     local_up = any(result.local and result.error is None for result in results)
 
-    stats: dict[tuple[str, str], ModelStats] = {}
-    entries, fetched_at, database_up = [], None, True
-    try:
-        async with session_factory() as session:
-            stats = await model_stats(session)
-        entries, fetched_at = await load_benchmarks(session_factory)
-    except SQLAlchemyError, OSError:
-        logger.warning("Advisor without the database", exc_info=True)
-        database_up = False
+    stats, quality, entries, fetched_at, database_up = await _measured(session_factory)
 
     sync_error = None
     if client is not None and database_up:
@@ -120,6 +119,7 @@ async def recommend(
         index,
         suggest_downloads=local_up,
         experts=await _experts(results, registry),
+        quality=quality,
     )
     picks = recommend_models(
         needs, candidates, settings.gpu_vram_gb, benchmarks_available=index is not None
@@ -138,6 +138,80 @@ async def recommend(
     )
 
 
+@router.post("/check")
+async def check(
+    request: ModelCheckRequest,
+    registry: Registry,
+    session_factory: SessionFactory,
+    settings: SettingsDep,
+) -> ModelCheck:
+    """Le garde-fou du chat : le modèle choisi convient-il à cette demande ? Sans LLM."""
+    results = await registry.describe_all()
+    cards = [card for result in results for card in result.items]
+    stats, quality, entries, _, _ = await _measured(session_factory)
+
+    needs = needs_from_keywords(request.content)
+    tasks = [task for task in needs.tasks if task != "chat"]
+    if request.agent:
+        tasks = ["agent", *(task for task in tasks if task != "agent")]
+    if request.images and "vision" not in tasks:
+        tasks = ["vision", *tasks]
+    needs = Needs(
+        tasks=tasks or ["chat"],
+        requires=[r for r in needs.requires if r != "long_context"],
+        priority=needs.priority,
+    )
+
+    index = BenchmarkIndex(entries) if entries else None
+    candidates = build_candidates(
+        cards,
+        stats,
+        index,
+        suggest_downloads=False,
+        experts=await _experts(results, registry),
+        quality=quality,
+    )
+    return check_model(
+        request.provider,
+        request.model,
+        needs,
+        candidates,
+        settings.gpu_vram_gb,
+        loaded=frozenset(await _loaded(registry)),
+        benchmarks_available=index is not None,
+    )
+
+
+async def _measured(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> tuple[
+    dict[tuple[str, str], ModelStats],
+    dict[tuple[str, str], ModelQuality],
+    list[BenchmarkEntry],
+    datetime | None,
+    bool,
+]:
+    """Ce qui a été mesuré ici (vitesses, notes) et les benchmarks ; vide sans la base."""
+    try:
+        async with session_factory() as session:
+            stats = await model_stats(session)
+            quality = {(q.provider, q.model): q for q in summarize(await answer_rows(session))}
+        entries, fetched_at = await load_benchmarks(session_factory)
+    except SQLAlchemyError, OSError:
+        logger.warning("Advisor without the database", exc_info=True)
+        return {}, {}, [], None, False
+    return stats, quality, entries, fetched_at, True
+
+
+async def _loaded(registry: ProviderRegistry) -> set[str]:
+    """Les modèles chargés en VRAM. Seul Ollama sait le dire : les autres n'ont pas la méthode."""
+    loaded: set[str] = set()
+    for name in registry.names:
+        if loaded_models := getattr(registry.get(name), "loaded_models", None):
+            loaded.update(await loaded_models())
+    return loaded
+
+
 async def _understand(
     query: str,
     results: list[ProviderResult[ModelCard]],
@@ -145,12 +219,7 @@ async def _understand(
     settings: Settings,
 ) -> tuple[Needs, str]:
     """Les besoins lus par un LLM, ou déduits des mots-clés si c'est impossible."""
-    loaded: set[str] = set()
-    for name in registry.names:
-        # Seul Ollama sait dire quels modèles sont chargés : les autres n'ont pas la méthode.
-        if loaded_models := getattr(registry.get(name), "loaded_models", None):
-            loaded.update(await loaded_models())
-
+    loaded = await _loaded(registry)
     advisor = pick_advisor_model(results, settings.advisor_model, frozenset(loaded))
     if advisor is not None:
         try:

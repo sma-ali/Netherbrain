@@ -25,6 +25,7 @@ import { Sidebar } from "@/components/sidebar"
 import { Button } from "@/components/ui/button"
 import { useAttachments } from "@/hooks/use-attachments"
 import { useChat } from "@/hooks/use-chat"
+import { useModelCheck } from "@/hooks/use-model-check"
 import { useModelMemory } from "@/hooks/use-model-memory"
 import { useModels } from "@/hooks/use-models"
 import { useSavedList } from "@/hooks/use-saved-list"
@@ -38,7 +39,13 @@ import {
   type Project,
   type ProviderStatus,
 } from "@/lib/api"
-import { filesFromDrop, imageBlocker, isLargeFolder, type PickedFile } from "@/lib/attachments"
+import {
+  filesFromDrop,
+  imageBlocker,
+  isImage,
+  isLargeFolder,
+  type PickedFile,
+} from "@/lib/attachments"
 import { defaultModel, rememberPick } from "@/lib/models"
 import { chatPath, conversationIdFromPath } from "@/lib/routes"
 import { cn } from "@/lib/utils"
@@ -77,6 +84,8 @@ export function Chat() {
   // Mode agent : actif par défaut, comme dans Claude Code, dès qu'il est possible (un projet
   // dont le dossier existe, et un modèle qui sait appeler des outils).
   const [agent, setAgent] = useState(true)
+  // Le texte en cours de saisie : le garde-fou du modèle le lit.
+  const [draft, setDraft] = useState("")
 
   // Les fichiers joints partent avec le prochain message. Ils vivent côté serveur : sans
   // l'historique, on ne peut pas en joindre.
@@ -274,8 +283,38 @@ export function Chat() {
   // proposer d'un clic le modèle capable qu'on aurait eu par défaut.
   const capable =
     agentContext && model && !model.tools ? defaultModel(models.models, true, memory) : null
+  const guard = useModelCheck(model ?? null, draft, {
+    agent: agentOn,
+    images: attachments.items.some(isImage),
+    scope: conversationId,
+  })
+  const suggested = guard.check?.suggestion
+    ? models.models.find(
+        (m) =>
+          m.provider === guard.check?.suggestion?.provider &&
+          m.id === guard.check?.suggestion?.model,
+      )
+    : undefined
   const notices = (
     <>
+      {guard.check && suggested && (
+        <ComposerNotice
+          tone="warning"
+          onDismiss={guard.keep}
+          action={
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => pickModel(modelKey(suggested))}
+            >
+              Use {suggested.id}
+            </Button>
+          }
+        >
+          <span title={guard.check.suggestion?.reasons.join("\n")}>{guard.check.message}</span>
+        </ComposerNotice>
+      )}
       {project && model && agentContext && !model.tools && (
         <ComposerNotice
           tone="warning"
@@ -427,6 +466,7 @@ export function Chat() {
         <footer className="mx-auto w-full max-w-3xl px-4 pb-4">
           <Composer
             onSend={handleSend}
+            onDraftChange={setDraft}
             onStop={stop}
             streaming={streaming}
             disabled={!model}

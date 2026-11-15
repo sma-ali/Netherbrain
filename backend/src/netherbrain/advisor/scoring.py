@@ -10,7 +10,8 @@ from typing import Literal
 from netherbrain.advisor.knowledge import SUGGESTIONS, FamilyProfile, installed_key, profile_for
 from netherbrain.advisor.matching import BenchmarkIndex, BenchmarkMatch
 from netherbrain.advisor.sources import SOURCE_NAME
-from netherbrain.schemas import ModelCard, ModelStats, Needs
+from netherbrain.quality.stats import agent_reliability
+from netherbrain.schemas import ModelCard, ModelQuality, ModelStats, Needs
 
 Role = Literal["best", "fastest", "download", "cloud"]
 
@@ -74,6 +75,10 @@ class Candidate:
     experts: tuple[int, int] | None = None
     profile: FamilyProfile | None = None
     benchmark: BenchmarkMatch | None = None
+    # Ce qui a été mesuré ici, sur vos usages (page /quality) : une note de 0 à 1 par tâche
+    # (vos avis et le juge), et la part des appels d'outils réussis en mode agent.
+    quality: dict[str, float] = field(default_factory=dict)
+    agent_reliability: float | None = None
 
 
 @dataclass
@@ -93,6 +98,7 @@ def build_candidates(
     *,
     suggest_downloads: bool,
     experts: dict[str, tuple[int, int]] | None = None,
+    quality: dict[tuple[str, str], ModelQuality] | None = None,
 ) -> list[Candidate]:
     """Les modèles disponibles, plus ceux qu'on pourrait conseiller de télécharger."""
     candidates = []
@@ -100,6 +106,7 @@ def build_candidates(
         if "embedding" in card.capabilities:
             continue  # ils ne savent pas discuter
         measured = stats.get((card.provider, card.id))
+        known = (quality or {}).get((card.provider, card.id))
         candidates.append(
             Candidate(
                 model=card.id,
@@ -120,6 +127,12 @@ def build_candidates(
                     if index
                     else None
                 ),
+                quality={
+                    task: q.score for task, q in (known.tasks if known else {}).items() if q.score
+                }
+                if known
+                else {},
+                agent_reliability=agent_reliability(known.agent) if known else None,
             )
         )
 
@@ -265,7 +278,26 @@ def recommend_models(
 
 
 def _skill(c: Candidate, task: str, benchmarks_available: bool) -> tuple[float, str | None]:
-    """L'aptitude à une tâche (de 0 à 1), et ce qui la justifie."""
+    """L'aptitude à une tâche (de 0 à 1), et ce qui la justifie.
+
+    Ce qui a été mesuré ici (vos avis, le juge, les outils de l'agent) pèse autant que tout le
+    reste réuni : c'est la seule mesure faite sur vos propres demandes.
+    """
+    skill, reason = _known_skill(c, task, benchmarks_available)
+    local = c.quality.get(task)
+    if task == "agent" and c.agent_reliability is not None:
+        local = c.agent_reliability if local is None else (local + c.agent_reliability) / 2
+    if local is None:
+        return skill, reason
+    label = TASK_LABELS[task]
+    mine = f"{label}: {round(local * 100)}% on your own requests"
+    if reason is None:
+        return local, mine
+    return (skill + local) / 2, f"{mine}; {reason[len(label) + 2 :]}"
+
+
+def _known_skill(c: Candidate, task: str, benchmarks_available: bool) -> tuple[float, str | None]:
+    """L'aptitude d'après la grille et les benchmarks publics."""
     label = TASK_LABELS[task]
     grid = c.profile.strengths.get(task) if c.profile else None
     metric = BENCHMARK_METRICS.get(task)

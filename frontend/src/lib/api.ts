@@ -618,6 +618,38 @@ export interface Recommendation {
  * Le podium des modèles adaptés à une demande décrite en une phrase.
  * `understand: false` : lecture par mots-clés, instantanée ; sinon un LLM lit la demande.
  */
+export interface ModelSuggestion {
+  provider: string
+  model: string
+  reasons: string[]
+}
+
+export interface ModelCheck {
+  verdict: "ok" | "better" | "blocking"
+  task: AdvisorTask
+  message: string | null
+  suggestion: ModelSuggestion | null
+}
+
+/** Le garde-fou du chat : le modèle choisi convient-il à ce message ? Sans LLM, donc rapide. */
+export async function checkModel(
+  model: ModelInfo,
+  content: string,
+  {
+    agent = false,
+    images = false,
+    signal,
+  }: { agent?: boolean; images?: boolean; signal?: AbortSignal },
+): Promise<ModelCheck> {
+  const response = await request("/api/advisor/check", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider: model.provider, model: model.id, content, agent, images }),
+    signal,
+  })
+  return response.json()
+}
+
 export async function recommendModels(
   query: string,
   { understand = true, signal }: { understand?: boolean; signal?: AbortSignal } = {},

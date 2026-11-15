@@ -37,6 +37,8 @@ interface ComposerProps {
   toolbar?: ReactNode
   /** Le texte déjà saisi à l'ouverture (une demande reprise d'une autre page). */
   initialValue?: string
+  /** Suit le texte en cours de saisie (le garde-fou du modèle le lit). */
+  onDraftChange?: (text: string) => void
 }
 
 export function Composer({
@@ -52,8 +54,13 @@ export function Composer({
   notices,
   toolbar,
   initialValue = "",
+  onDraftChange,
 }: ComposerProps) {
-  const [value, setValue] = useState(initialValue)
+  const [value, setDraft] = useState(initialValue)
+  const setValue = (text: string) => {
+    setDraft(text)
+    onDraftChange?.(text)
+  }
   const filesInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
   const canSend = !disabled && !streaming && !busy && !blocked && value.trim() !== ""

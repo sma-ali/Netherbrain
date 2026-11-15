@@ -198,6 +198,31 @@ class ModelPick(BaseModel):
     benchmark: str | None = None
 
 
+class ModelCheckRequest(BaseModel):
+    """Ce que l'utilisateur s'apprête à envoyer, et avec quel modèle."""
+
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    content: str = Field(min_length=1, max_length=20_000)
+    agent: bool = False
+    images: bool = False
+
+
+class ModelSuggestion(BaseModel):
+    provider: str
+    model: str
+    reasons: list[str] = Field(default_factory=list)
+
+
+class ModelCheck(BaseModel):
+    """ok, better (un autre modèle ferait nettement mieux) ou blocking (il ne peut pas)."""
+
+    verdict: Literal["ok", "better", "blocking"]
+    task: Task
+    message: str | None = None
+    suggestion: ModelSuggestion | None = None
+
+
 class BenchmarksStatus(BaseModel):
     source: str
     url: str

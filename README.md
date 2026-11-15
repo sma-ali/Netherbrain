@@ -34,6 +34,7 @@ Développement en cours. Jalon actuel : **un agent de code sûr et lisible**.
 - [x] Git pour l'agent : état, diff, historique, et commits sur autorisation, avec le diff de chaque fichier
 - [x] Fournisseur llama.cpp : les modèles locaux qu'Ollama ne sait pas lire (GGUF ternaires…)
 - [x] Avis 👍/👎 sur chaque réponse et fiabilité de l'agent, notés par modèle et par type de tâche (`/quality`)
+- [x] Garde-fou : pendant la saisie, le chat prévient quand un autre modèle ferait nettement mieux
 
 ## Architecture
 
@@ -377,6 +378,22 @@ La page `/quality` rassemble tout par modèle. À partir de 3 signaux sur un typ
 modèle y reçoit une note de 0 à 100 %, lissée (deux 👍 ne font pas 100 %) : `(👍 + 1) / (avis + 2)`.
 Les notes du juge s'y ajoutent comme autant d'avis.
 
+### Garde-fou du modèle
+
+Pendant que vous écrivez, le chat vérifie que le modèle choisi convient à la demande. S'il en
+existe un nettement meilleur, un bandeau le dit, avec la raison (« For code, ornith:9b looks
+better: fit 100% vs 60%, 4.0× faster here ») et un bouton pour en changer. Il ne change jamais de
+modèle tout seul, et « × » le fait taire pour ce modèle et ce type de tâche jusqu'à la
+conversation suivante.
+
+- Il lit la demande **par mots-clés, sans LLM** : charger un second modèle à chaque message
+  coûterait plus cher que l'erreur évitée. Le mode agent et les images comptent aussi.
+- Il reprend le score du conseiller, où **ce qui est mesuré ici** (vos avis, le juge, la
+  fiabilité des outils de l'agent) pèse autant que la grille et les benchmarks réunis.
+- Il ne parle que si l'écart est net (0,12 point de score), et plus net encore (0,2) quand il
+  faudrait décharger de la VRAM le modèle déjà chargé pour en charger un autre.
+- Un modèle local choisi ne se voit jamais proposer un modèle dans le cloud.
+
 ## Catalogue des modèles et conseiller
 
 La page `/models` s'ouvre sur un **conseiller** : on décrit en une phrase ce qu'on veut faire
@@ -441,6 +458,7 @@ ou en sélectionner plusieurs pour les comparer.
 | GET     | `/api/quality/models` | Avis, notes par tâche et fiabilité de l'agent, par modèle |
 | GET     | `/api/catalog` | Fiches des modèles (taille, contexte, capacités) et mesures réelles |
 | POST    | `/api/advisor/recommend` | Recommande des modèles pour une demande (`{query}`), avec leurs raisons |
+| POST    | `/api/advisor/check` | Garde-fou : le modèle choisi convient-il à ce message (`{provider, model, content, agent, images}`) |
 | GET     | `/api/advisor/benchmarks` | État des benchmarks en ligne : configurés, nombre de modèles, date |
 | POST    | `/api/advisor/benchmarks/sync` | Met à jour les benchmarks tout de suite            |
 | GET     | `/api/comparisons` | Comparaisons, de la plus récente à la plus ancienne     |
