@@ -23,7 +23,7 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { DRAFT_WINDOW_S, useVoiceInput } from "@/hooks/use-voice-input"
 import { filesFromFolderInput, MAX_FILES, type PickedFile } from "@/lib/attachments"
-import { dictationView, joinDictation } from "@/lib/dictation"
+import { dictationParts, insertDictation } from "@/lib/dictation"
 import { cn } from "@/lib/utils"
 
 interface ComposerProps {
@@ -78,38 +78,68 @@ export function Composer({
   useEffect(() => {
     valueRef.current = value
   }, [value])
-  // La dictée s'ajoute au texte déjà saisi, sans l'envoyer : on peut la relire avant.
+  // Le curseur de la zone de saisie, là où la dictée s'insère, comme dans Claude Code.
+  // null : jamais placé (zone pas encore touchée, ou vidée par un envoi) : à la fin.
+  const caret = useRef<number | null>(null)
+  // Le curseur à replacer après une dictée, une fois le nouveau texte affiché.
+  const pendingCaret = useRef<number | null>(null)
+  // L'endroit où la dictée en cours s'insère, figé à son démarrage.
+  const [insertAt, setInsertAt] = useState(0)
+  const insertAtRef = useRef(0)
+  // La dictée s'insère au curseur, sans être envoyée : on peut la relire, puis Entrée.
   const voice = useVoiceInput(
     useCallback(
       (text: string) => {
-        const next = joinDictation(valueRef.current, text)
+        const { value: next, caret: after } = insertDictation(
+          valueRef.current,
+          text,
+          insertAtRef.current,
+        )
         valueRef.current = next
+        // Une dictée suivante reprend juste après celle-ci.
+        caret.current = after
+        pendingCaret.current = after
         setDraft(next)
         onDraftChange?.(next)
       },
       [onDraftChange],
     ),
   )
+  const startDictation = () => {
+    const at = caret.current ?? valueRef.current.length
+    insertAtRef.current = at
+    setInsertAt(at)
+    void voice.start()
+  }
   const filesInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
-  // Pendant la dictée, la zone de saisie montre ce que Whisper entend, à la suite du texte
-  // déjà saisi, comme dans Claude Code ; le texte final le remplace à l'arrêt.
+  // Pendant la dictée, la zone de saisie montre ce que Whisper entend, en surbrillance à
+  // l'endroit du curseur, entre le texte déjà saisi ; le texte final le remplace à l'arrêt.
   const dictating = voice.state !== "idle"
-  const shown = dictating
-    ? dictationView(value, voice.preview, voice.seconds > DRAFT_WINDOW_S)
-    : value
+  const heard =
+    voice.preview && voice.seconds > DRAFT_WINDOW_S ? `… ${voice.preview}` : voice.preview
+  const parts = dictationParts(value, heard, insertAt)
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const previewMark = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    // Le texte dicté s'allonge par la fin : on la garde à l'écran.
+    // L'aperçu s'allonge : on le garde à l'écran.
+    if (dictating) previewMark.current?.scrollIntoView({ block: "nearest" })
+  }, [dictating, heard])
+  useEffect(() => {
+    // La dictée finie, le curseur suit le texte dicté : Entrée l'envoie, ou on le corrige.
     const box = textarea.current
-    if (dictating && box) box.scrollTop = box.scrollHeight
-  }, [dictating, shown])
+    if (dictating || !box || pendingCaret.current === null) return
+    box.focus()
+    box.setSelectionRange(pendingCaret.current, pendingCaret.current)
+    pendingCaret.current = null
+  }, [dictating, value])
   const canSend = !dictating && !disabled && !streaming && !busy && !blocked && value.trim() !== ""
 
   const submit = () => {
     if (!canSend) return
     onSend(value.trim())
     setValue("")
+    caret.current = null
   }
 
   return (
@@ -137,42 +167,69 @@ export function Composer({
         </p>
       )}
       {notices}
-      <Textarea
-        ref={textarea}
-        value={shown}
-        // Rien à taper pendant la dictée : l'aperçu serait remplacé par le texte final.
-        readOnly={dictating}
-        onChange={(event) => setValue(event.target.value)}
-        onKeyDown={(event) => {
-          // Entrée envoie, Maj+Entrée ajoute une ligne. isComposing : ignore une saisie
-          // encore en cours de composition (claviers japonais, chinois…).
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      {dictating ? (
+        // Rien à taper pendant la dictée : la zone montre le texte saisi et, à sa place,
+        // ce que Whisper entend, distinct du reste jusqu'au texte final.
+        <div
+          role="textbox"
+          aria-readonly
+          aria-label="Message"
+          aria-busy
+          className="max-h-60 min-h-12 w-full overflow-y-auto px-4 py-3 text-base break-words whitespace-pre-wrap md:text-sm"
+        >
+          {parts.before}
+          <span
+            ref={previewMark}
+            className="rounded-sm bg-primary/10 text-primary decoration-primary/40 decoration-dotted underline-offset-4 [&:not(:empty)]:underline"
+          >
+            {parts.inserted}
+          </span>
+          {/* Le curseur de la dictée : là où le texte s'écrit. */}
+          <span
+            aria-hidden
+            className="ml-px inline-block h-[1.1em] w-0.5 translate-y-[0.15em] animate-pulse bg-primary"
+          />
+          {parts.after}
+          {!value && !heard && (
+            <span className="text-muted-foreground">
+              {voice.state === "recording" ? "Listening…" : "Transcribing…"}
+            </span>
+          )}
+        </div>
+      ) : (
+        <Textarea
+          ref={textarea}
+          value={value}
+          onChange={(event) => {
+            setValue(event.target.value)
+            caret.current = event.target.selectionStart
+          }}
+          // Le curseur, gardé pour la dictée : cliquer sur le micro fait perdre le focus.
+          onSelect={(event) => {
+            caret.current = event.currentTarget.selectionStart
+          }}
+          onKeyDown={(event) => {
+            // Entrée envoie, Maj+Entrée ajoute une ligne. isComposing : ignore une saisie
+            // encore en cours de composition (claviers japonais, chinois…).
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              submit()
+            }
+          }}
+          onPaste={(event) => {
+            // Coller un fichier copié (ou une capture d'écran) le joint au message.
+            const files = Array.from(event.clipboardData.files)
+            if (!onAttach || files.length === 0) return
             event.preventDefault()
-            submit()
-          }
-        }}
-        onPaste={(event) => {
-          // Coller un fichier copié (ou une capture d'écran) le joint au message.
-          const files = Array.from(event.clipboardData.files)
-          if (!onAttach || files.length === 0) return
-          event.preventDefault()
-          onAttach(files.map((file) => ({ file })))
-        }}
-        placeholder={
-          dictating
-            ? "Listening…"
-            : (placeholder ?? (disabled ? "No model available" : "Ask the Netherbrain…"))
-        }
-        disabled={disabled}
-        rows={1}
-        aria-label="Message"
-        aria-busy={dictating}
-        className={cn(
-          "max-h-60 min-h-12 resize-none border-0 bg-transparent px-4 py-3 shadow-none focus-visible:ring-0 dark:bg-transparent",
-          // L'aperçu, moins précis, se distingue du texte final.
-          dictating && voice.preview && "text-muted-foreground",
-        )}
-      />
+            onAttach(files.map((file) => ({ file })))
+          }}
+          placeholder={placeholder ?? (disabled ? "No model available" : "Ask the Netherbrain…")}
+          disabled={disabled}
+          rows={1}
+          aria-label="Message"
+          className="max-h-60 min-h-12 resize-none border-0 bg-transparent px-4 py-3 shadow-none focus-visible:ring-0 dark:bg-transparent"
+        />
+      )}
       <div className="flex items-center gap-1.5 px-2 pb-2">
         {onAttach && (
           <>
@@ -248,7 +305,7 @@ export function Composer({
               size="icon"
               variant={voice.state === "recording" ? "destructive" : "ghost"}
               disabled={disabled || voice.state === "transcribing"}
-              onClick={() => (voice.state === "recording" ? voice.stop() : void voice.start())}
+              onClick={() => (voice.state === "recording" ? voice.stop() : startDictation())}
               aria-label={voice.state === "recording" ? "Stop and transcribe" : "Dictate"}
               title={
                 voice.state === "recording"

@@ -260,10 +260,11 @@ métriques de chaque modèle.
 
 - **Dictée au micro** : le bouton micro de la zone de saisie enregistre, puis la voix est
   transcrite **sur la machine** par [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
-  sur le processeur pour laisser la VRAM aux modèles de langage. Le texte s'ajoute à ce qui est
-  déjà saisi, sans être envoyé : on peut le relire. Échap annule une dictée. Pendant qu'on
-  parle, ce que Whisper comprend **s'écrit dans la zone de saisie**, en gris, comme dans Claude
-  Code, rafraîchi toutes les 1,5 seconde : un aperçu par un modèle plus léger
+  sur le processeur pour laisser la VRAM aux modèles de langage. Le texte s'insère **au curseur**,
+  comme dans Claude Code, sans être envoyé : on peut le relire, puis Entrée. Le curseur se place
+  juste après le texte dicté, si bien qu'une deuxième dictée reprend à la suite. Échap annule une
+  dictée. Pendant qu'on parle, ce que Whisper comprend **s'écrit dans la zone de saisie**, à
+  l'endroit du curseur, en surbrillance pour le distinguer du texte déjà là, rafraîchi toutes les 1,5 seconde : un aperçu par un modèle plus léger
   (`NETHERBRAIN_WHISPER_DRAFT_MODEL`, `base` par défaut, environ trois fois plus rapide ; vide :
   le même que le final), sur les 30 dernières secondes, remplacé par le texte final à l'arrêt.
   On ne tape ni n'envoie pendant la dictée. Un aperçu qui tomberait pendant une autre
