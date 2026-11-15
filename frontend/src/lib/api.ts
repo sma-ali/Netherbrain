@@ -473,21 +473,6 @@ export async function renameConversation(id: string, title: string): Promise<Con
   return response.json()
 }
 
-/** Une conversation trouvée par la recherche ; `snippet` : le passage du message trouvé. */
-export interface ConversationMatch extends ConversationSummary {
-  snippet: string | null
-}
-
-/** Cherche dans les titres et le contenu des conversations. */
-export async function searchConversations(
-  query: string,
-  signal?: AbortSignal,
-): Promise<ConversationMatch[]> {
-  const params = new URLSearchParams({ q: query })
-  const response = await request(`/api/conversations/search?${params}`, { signal })
-  return response.json()
-}
-
 /**
  * Envoie un message dans une conversation enregistrée : le serveur connaît déjà l'historique.
  * `attachmentIds` : les fichiers joints au message, déjà envoyés et lus par le serveur.

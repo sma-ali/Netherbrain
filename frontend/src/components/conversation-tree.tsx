@@ -6,17 +6,14 @@ import {
   FolderPlus,
   FolderSymlink,
   Plus,
-  Search,
   SquarePen,
   Trash2,
   TriangleAlert,
-  X,
 } from "lucide-react"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 
 import { HistoryRow, HistoryUnavailable } from "@/components/history-list"
 import { Button } from "@/components/ui/button"
-import { useConversationSearch } from "@/hooks/use-conversation-search"
 import type { ConversationSummary, Project } from "@/lib/api"
 import { groupConversations } from "@/lib/projects"
 import { chatPath } from "@/lib/routes"
@@ -56,20 +53,6 @@ export function ConversationTree({
   onDeleteProject,
   onEditFolders,
 }: ConversationTreeProps) {
-  const [query, setQuery] = useState("")
-  const search = useConversationSearch(query, conversations)
-  const searchInput = useRef<HTMLInputElement>(null)
-  // Ctrl+K (Cmd+K sur Mac) : chercher dans l'historique, où que soit le focus.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey)) return
-      event.preventDefault()
-      searchInput.current?.focus()
-      searchInput.current?.select()
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [])
   // Les projets repliés par l'utilisateur ; tous sont dépliés par défaut.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const { byProject, loose } = groupConversations(conversations, projects)
@@ -94,10 +77,6 @@ export function ConversationTree({
     />
   )
 
-  const select = (conversation: ConversationSummary) => {
-    setQuery("")
-    onSelect(conversation)
-  }
 
   return (
     <>
@@ -106,50 +85,10 @@ export function ConversationTree({
           <Plus />
           New chat
         </Button>
-        <div className="relative mt-2">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <input
-            ref={searchInput}
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && query) {
-                event.preventDefault()
-                setQuery("")
-              }
-            }}
-            placeholder="Search chats"
-            aria-label="Search chats (Ctrl+K)"
-            title="Search titles and messages (Ctrl+K)"
-            className="h-8 w-full rounded-md border border-input bg-transparent pr-7 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring [&::-webkit-search-cancel-button]:hidden"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery("")
-                searchInput.current?.focus()
-              }}
-              aria-label="Clear the search"
-              className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          )}
-        </div>
       </div>
 
       <nav aria-label="History" className="flex-1 overflow-y-auto px-2 pb-4">
-        {search.status !== "idle" ? (
-          <SearchResults
-            state={search}
-            activeConversationId={activeConversationId}
-            onSelect={select}
-            onDelete={onDelete}
-            onRename={onRename}
-          />
-        ) : status === "error" ? (
+        {status === "error" ? (
           <HistoryUnavailable />
         ) : (
           <>
@@ -253,52 +192,6 @@ export function ConversationTree({
           </>
         )}
       </nav>
-    </>
-  )
-}
-
-/** Les conversations trouvées, avec le passage qui correspond sous le titre. */
-function SearchResults({
-  state,
-  activeConversationId,
-  onSelect,
-  onDelete,
-  onRename,
-}: {
-  state: Exclude<ReturnType<typeof useConversationSearch>, { status: "idle" }>
-  activeConversationId: string | null
-  onSelect: (conversation: ConversationSummary) => void
-  onDelete: (id: string) => void
-  onRename: (id: string, title: string) => Promise<void>
-}) {
-  if (state.status === "searching")
-    return <p className="px-2 pt-2 text-xs text-muted-foreground">Searching…</p>
-  if (state.status === "error")
-    return <p className="px-2 pt-2 text-xs text-muted-foreground">Search unavailable.</p>
-  if (state.results.length === 0)
-    return <p className="px-2 pt-2 text-xs text-muted-foreground">No chat matches.</p>
-  return (
-    <>
-      <SectionTitle>
-        {state.results.length === 1 ? "1 result" : `${state.results.length} results`}
-      </SectionTitle>
-      <ul className="flex flex-col gap-0.5">
-        {state.results.map((match) => (
-          <HistoryRow
-            key={match.id}
-            item={{
-              id: match.id,
-              title: match.title ?? "Untitled",
-              subtitle: match.snippet ?? undefined,
-            }}
-            active={match.id === activeConversationId}
-            onSelect={() => onSelect(match)}
-            onDelete={onDelete}
-            onRename={onRename}
-            href={chatPath(match.id)}
-          />
-        ))}
-      </ul>
     </>
   )
 }

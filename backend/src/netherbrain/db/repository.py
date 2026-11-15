@@ -54,46 +54,6 @@ class ConversationRepository:
         )
         return result.all()
 
-    async def search(self, query: str, limit: int = 30) -> list[tuple[Conversation, str | None]]:
-        """Les conversations dont le titre ou un message contient `query` (sans tenir compte de
-        la casse), des plus récentes aux plus anciennes, avec le premier message qui correspond.
-        """
-        # Les jokers de LIKE (% et _) tapés par l'utilisateur sont cherchés tels quels.
-        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{escaped}%"
-        in_messages = select(Message.conversation_id).where(
-            Message.content.ilike(pattern, escape="\\"), Message.role.in_(("user", "assistant"))
-        )
-        has_messages = select(Message.id).where(Message.conversation_id == Conversation.id).exists()
-        conversations = (
-            await self._session.scalars(
-                select(Conversation)
-                .where(
-                    has_messages,
-                    Conversation.title.ilike(pattern, escape="\\")
-                    | Conversation.id.in_(in_messages),
-                )
-                .order_by(Conversation.updated_at.desc())
-                .limit(limit)
-            )
-        ).all()
-        if not conversations:
-            return []
-        # Le premier message qui correspond, conversation par conversation.
-        rows = await self._session.execute(
-            select(Message.conversation_id, Message.content)
-            .where(
-                Message.conversation_id.in_([c.id for c in conversations]),
-                Message.content.ilike(pattern, escape="\\"),
-                Message.role.in_(("user", "assistant")),
-            )
-            .order_by(Message.id)
-        )
-        first: dict[uuid.UUID, str] = {}
-        for conversation_id, content in rows:
-            first.setdefault(conversation_id, content)
-        return [(c, snippet(first[c.id], query) if c.id in first else None) for c in conversations]
-
     async def get(self, conversation_id: uuid.UUID) -> Conversation | None:
         # selectinload charge tous les messages en une seule requête supplémentaire (puis leurs
         # fichiers joints en une autre), au lieu d'une requête par message : le problème « N+1 ».
@@ -644,15 +604,3 @@ async def _bench_rows(session: AsyncSession) -> list[AnswerRow]:
             continue
         signals.append(AnswerRow(provider, model, task, judge=signal))
     return signals
-
-
-def snippet(text: str, query: str, radius: int = 60) -> str:
-    """Le passage de `text` autour de la première occurrence de `query`, sur une ligne."""
-    flat = " ".join(text.split())
-    query = " ".join(query.split())
-    at = flat.lower().find(query.lower())
-    if at < 0:
-        return flat[: radius * 2] + ("…" if len(flat) > radius * 2 else "")
-    start = max(0, at - radius)
-    end = min(len(flat), at + len(query) + radius)
-    return ("…" if start > 0 else "") + flat[start:end] + ("…" if end < len(flat) else "")
