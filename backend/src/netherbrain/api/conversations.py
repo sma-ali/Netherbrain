@@ -34,6 +34,7 @@ from netherbrain.api.streaming import (
     stream_agent,
     stream_answer,
 )
+from netherbrain.compaction import CompactError, summarize
 from netherbrain.db.models import Conversation, Message
 from netherbrain.db.repository import (
     ConversationRepository,
@@ -43,11 +44,14 @@ from netherbrain.db.repository import (
 )
 from netherbrain.projects.prompt import OUTSIDE_PROJECT, build_project_context
 from netherbrain.projects.workspace import Workspace, locate_project
+from netherbrain.providers import ProviderError
 from netherbrain.rag.context import attachment_context
 from netherbrain.rag.images import add_images, can_read_images
 from netherbrain.schemas import (
     ApprovalRequest,
     ChatMessage,
+    CompactRequest,
+    CompactResult,
     ConversationDetail,
     ConversationSummary,
     CreateConversationRequest,
@@ -175,10 +179,15 @@ async def send_message(
         content, attachment_ids = regenerated.content, []
     await check_attachments(documents, conversation_id, attachment_ids)
 
+    # Une conversation compactée : les messages résumés ne repartent plus, le résumé les
+    # remplace dans le message système.
+    cut = conversation.summary_until
     past = [
         m
         for m in conversation.messages
-        if m.content and (regenerated is None or m.id < regenerated.id)
+        if m.content
+        and (regenerated is None or m.id < regenerated.id)
+        and (cut is None or m.id > cut)
     ]
     history = [ChatMessage(role=m.role, content=m.content) for m in past]
     history.append(ChatMessage(role="user", content=content))
@@ -228,6 +237,8 @@ async def send_message(
         inline_limit=settings.attachment_inline_chars,
         top_k=settings.rag_top_k,
     )
+    if conversation.summary:
+        system.append(SUMMARY_INTRO + conversation.summary)
     if attachments.system:
         system.append(attachments.system)
     if system:
@@ -305,6 +316,50 @@ async def send_message(
                 )
 
     return sse_response(event_stream())
+
+
+SUMMARY_INTRO = (
+    "The beginning of this conversation was compacted to fit your context window. "
+    "Summary of the earlier messages, which you no longer see:\n"
+)
+
+
+@router.post("/{conversation_id}/compact")
+async def compact_conversation(
+    conversation_id: uuid.UUID,
+    request: CompactRequest,
+    registry: Registry,
+    session: DbSession,
+    settings: SettingsDep,
+) -> CompactResult:
+    """Fait résumer les anciens messages par le modèle ; le dernier échange reste tel quel.
+
+    Les messages restent enregistrés et affichés. Le modèle reçoit ensuite le résumé à leur
+    place : la conversation tient de nouveau dans sa fenêtre de contexte. Compacter encore
+    reprend l'ancien résumé dans le nouveau.
+    """
+    conversation = await get_or_404(ConversationRepository(session), conversation_id)
+    provider = get_provider_or_404(registry, request.provider)
+    cut = conversation.summary_until
+    pending = [m for m in conversation.messages if cut is None or m.id > cut]
+    asked = [index for index, m in enumerate(pending) if m.role == "user"]
+    # Le dernier échange reste en entier : c'est celui dont on est en train de parler.
+    older = pending[: asked[-1]] if asked else pending
+    if not older:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Nothing to compact yet")
+    try:
+        async with asyncio.timeout(settings.judge_timeout):
+            summary = await summarize(provider, request.model, older, conversation.summary)
+    except TimeoutError as exc:
+        raise HTTPException(
+            status.HTTP_504_GATEWAY_TIMEOUT, detail=f"{request.model} took too long"
+        ) from exc
+    except (ProviderError, CompactError) as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    conversation.summary = summary
+    conversation.summary_until = older[-1].id
+    await session.commit()
+    return CompactResult(summary=summary, summary_until=older[-1].id, summarized=len(older))
 
 
 @router.post("/{conversation_id}/approvals/{call_id}", status_code=status.HTTP_204_NO_CONTENT)

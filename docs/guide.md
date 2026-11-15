@@ -163,6 +163,17 @@ l'agent lit un fichier : la conversation serait tronquée en silence. Netherbrai
 avec Ollama par son **API native** (`/api/chat`), la seule qui accepte l'option `num_ctx`, et
 demande 16384 tokens (`NETHERBRAIN_OLLAMA_CONTEXT_LENGTH`, au prix d'un peu de VRAM).
 
+Une **jauge** dans la zone de saisie montre la place prise dans cette fenêtre : le prompt et la
+réponse du dernier échange, mesurés par le fournisseur. Elle passe à l'orange à 60 %, au rouge
+à 80 %. Quand elle atteint 80 %, la conversation est **compactée** avant d'envoyer le message
+suivant, comme dans Claude Code : le modèle résume les anciens messages (but, décisions,
+fichiers touchés, prochaines étapes), et ne reçoit plus ensuite que ce résumé et le dernier
+échange. Rien n'est effacé : les messages résumés restent affichés, grisés, au-dessus d'une
+séparation qui déplie le résumé. On peut aussi compacter à la main, d'un clic sur la jauge ou
+en tapant `/compact` ; `/clear` ouvre une conversation vide. En mode agent, le contexte se
+remplit surtout pendant une même tâche (fichiers lus) : le compactage n'agit qu'entre deux
+messages.
+
 ## Joindre des fichiers au chat
 
 Comme dans Claude, on joint des fichiers **directement dans la conversation** : bouton « + »

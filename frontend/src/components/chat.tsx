@@ -2,6 +2,7 @@
 
 import {
   ArrowDown,
+  ChevronRight,
   BrainCircuit,
   Folder,
   FolderSymlink,
@@ -12,7 +13,9 @@ import {
   Wrench,
 } from "lucide-react"
 import { usePathname, useSearchParams } from "next/navigation"
-import { useEffect, useEffectEvent, useState, type DragEvent } from "react"
+import { Fragment, useEffect, useEffectEvent, useState, type DragEvent } from "react"
+import ReactMarkdown from "react-markdown"
+import remarkGfm from "remark-gfm"
 
 import { AddProjectDialog } from "@/components/add-project-dialog"
 import { ProjectFoldersDialog } from "@/components/project-folders-dialog"
@@ -24,7 +27,9 @@ import { ConversationTree } from "@/components/conversation-tree"
 import { Message } from "@/components/message"
 import { ModelPicker } from "@/components/model-picker"
 import { Sidebar } from "@/components/sidebar"
+import { formatTokens } from "@/components/message"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { useAttachments } from "@/hooks/use-attachments"
 import { useChat } from "@/hooks/use-chat"
 import { useModelCheck } from "@/hooks/use-model-check"
@@ -49,6 +54,7 @@ import {
   isLargeFolder,
   type PickedFile,
 } from "@/lib/attachments"
+import { AUTO_COMPACT_RATIO, contextUsage, type ContextUsage } from "@/lib/context"
 import { defaultModel, rememberPick } from "@/lib/models"
 import { chatPath, conversationIdFromPath } from "@/lib/routes"
 import { cn } from "@/lib/utils"
@@ -69,6 +75,10 @@ export function Chat() {
     approve,
     rate,
     ensureConversation,
+    summary,
+    measuredFrom,
+    compacting,
+    compact,
   } = useChat({
     persist: conversations.status !== "error",
     onSaved: conversations.refresh,
@@ -308,6 +318,19 @@ export function Chat() {
           m.id === guard.check?.suggestion?.model,
       )
     : undefined
+  // La place prise dans la fenêtre du modèle, et le compactage (à la main ou automatique).
+  const usage = contextUsage(messages.slice(measuredFrom), model?.context_window)
+  const [compactError, setCompactError] = useState<string | null>(null)
+  const runCompact = async () => {
+    if (!model || !conversationId) return
+    setCompactError(null)
+    try {
+      await compact(model)
+    } catch (error) {
+      setCompactError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
   const notices = (
     <>
       {guard.check && suggested && (
@@ -353,6 +376,17 @@ export function Chat() {
           project&apos;s folder.
         </ComposerNotice>
       )}
+      {compacting && (
+        <ComposerNotice>
+          Compacting: {model?.id} summarizes the older messages so the conversation fits in its
+          context window again…
+        </ComposerNotice>
+      )}
+      {compactError && (
+        <ComposerNotice tone="warning" onDismiss={() => setCompactError(null)}>
+          Could not compact the conversation: {compactError}
+        </ComposerNotice>
+      )}
       {largeFolder && (
         <ComposerNotice
           tone="warning"
@@ -378,14 +412,26 @@ export function Chat() {
   // Refaire la dernière réponse, avec le modèle choisi maintenant : c'est aussi la façon de
   // comparer deux modèles sur la même question, sans quitter la conversation.
   const lastQuestion = messages.findLast((message) => message.role === "user")
+  // Le dernier message résumé : la séparation « compacted » vient juste après.
+  const compactedIndex = summary
+    ? messages.findIndex((message) => (message.serverId ?? message.id) === summary.until)
+    : -1
   const handleRegenerate = () => {
     if (!model || !lastQuestion) return
     void send(lastQuestion.content, model, { projectId, agent: agentOn, regenerate: true })
   }
 
-  const handleSend = (text: string) => {
+  const handleSend = async (text: string) => {
     if (!model) return
-    void send(text, model, { projectId, agent: agentOn, attachments: attachments.ready })
+    // Les commandes de Claude Code : /compact résume, /clear repart d'une conversation vide.
+    if (text === "/compact") return void runCompact()
+    if (text === "/clear") return newChat(projectId)
+    const ready = attachments.ready
+    // Presque pleine : on compacte d'abord, sinon Ollama tronquerait le début en silence.
+    if (usage && usage.ratio >= AUTO_COMPACT_RATIO && conversations.status !== "error") {
+      await runCompact()
+    }
+    void send(text, model, { projectId, agent: agentOn, attachments: ready })
     attachments.clear()
     setLargeFolder(false)
   }
@@ -472,26 +518,32 @@ export function Chat() {
               />
             ) : (
               messages.map((message, index) => (
-                <Message
-                  key={message.id}
-                  message={message}
-                  streaming={streaming && index === messages.length - 1}
-                  onApprove={approve}
-                  onRate={rate}
-                  onAddToBench={(prompt) => setBenchDraft({ prompt })}
-                  actions={
-                    index === messages.length - 1 &&
-                    message.role === "assistant" &&
-                    model &&
-                    lastQuestion && (
-                      <RetryButton
-                        current={message.model?.id}
-                        next={model.id}
-                        onClick={handleRegenerate}
-                      />
-                    )
-                  }
-                />
+                <Fragment key={message.id}>
+                  <div className={cn(index <= compactedIndex && "opacity-55")}>
+                    <Message
+                      message={message}
+                      streaming={streaming && index === messages.length - 1}
+                      onApprove={approve}
+                      onRate={rate}
+                      onAddToBench={(prompt) => setBenchDraft({ prompt })}
+                      actions={
+                        index === messages.length - 1 &&
+                        message.role === "assistant" &&
+                        model &&
+                        lastQuestion && (
+                          <RetryButton
+                            current={message.model?.id}
+                            next={model.id}
+                            onClick={handleRegenerate}
+                          />
+                        )
+                      }
+                    />
+                  </div>
+                  {index === compactedIndex && summary && (
+                    <CompactedDivider summary={summary.text} />
+                  )}
+                </Fragment>
               ))
             )}
           </div>
@@ -554,6 +606,13 @@ export function Chat() {
                     Agent
                   </button>
                 )}
+                {usage && (
+                  <ContextGauge
+                    usage={usage}
+                    onCompact={runCompact}
+                    disabled={streaming || compacting}
+                  />
+                )}
               </>
             }
             placeholder={
@@ -568,6 +627,85 @@ export function Chat() {
         </footer>
       </div>
     </div>
+  )
+}
+
+/** Le cercle de Claude Code qui se remplit : la place prise dans la fenêtre du modèle. */
+function ContextGauge({
+  usage,
+  onCompact,
+  disabled,
+}: {
+  usage: ContextUsage
+  onCompact: () => void
+  disabled: boolean
+}) {
+  const percent = Math.round(usage.ratio * 100)
+  const tone =
+    usage.ratio >= AUTO_COMPACT_RATIO
+      ? "text-destructive"
+      : usage.ratio >= 0.6
+        ? "text-amber-500"
+        : "text-muted-foreground"
+  const radius = 7
+  const circumference = 2 * Math.PI * radius
+  return (
+    <button
+      type="button"
+      onClick={onCompact}
+      disabled={disabled}
+      title={`Context: ${formatTokens(usage.used)} of ${formatTokens(usage.window)} tokens (${percent}%). Click or type /compact to summarize the older messages; done for you above ${AUTO_COMPACT_RATIO * 100}%.`}
+      className={cn(
+        "flex items-center gap-1.5 rounded-full px-2 py-1 font-mono text-xs hover:bg-accent disabled:opacity-50",
+        tone,
+      )}
+    >
+      <svg viewBox="0 0 18 18" className="size-4 -rotate-90" aria-hidden>
+        <circle
+          cx="9"
+          cy="9"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity={0.2}
+          strokeWidth={2.5}
+        />
+        <circle
+          cx="9"
+          cy="9"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.5}
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - usage.ratio)}
+          strokeLinecap="round"
+        />
+      </svg>
+      {percent}%
+    </button>
+  )
+}
+
+/** Où la conversation a été compactée : au-dessus, le modèle ne voit plus que le résumé. */
+function CompactedDivider({ summary }: { summary: string }) {
+  return (
+    <Collapsible className="flex flex-col gap-2">
+      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <span className="h-px flex-1 bg-border" />
+        <CollapsibleTrigger className="group flex items-center gap-1.5 hover:text-foreground">
+          <span className="text-primary">✻</span>
+          Conversation compacted: the model now sees a summary of the messages above
+          <ChevronRight className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+        </CollapsibleTrigger>
+        <span className="h-px flex-1 bg-border" />
+      </div>
+      <CollapsibleContent>
+        <div className="markdown rounded-xl border border-dashed bg-muted/30 px-4 py-3 text-sm">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{summary}</ReactMarkdown>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

@@ -16,6 +16,8 @@ export interface ModelInfo {
   tools?: boolean
   // Sait lire des images : sans ça, impossible de lui en envoyer.
   vision?: boolean
+  // La fenêtre de contexte vraiment utilisée, en tokens ; absente si on ne la connaît pas.
+  context_window?: number | null
 }
 
 export interface ProviderStatus {
@@ -254,6 +256,16 @@ export async function fetchModelsQuality(signal?: AbortSignal): Promise<ModelQua
 
 export interface ConversationDetail extends ConversationSummary {
   messages: StoredMessage[]
+  // Conversation compactée : le modèle reçoit ce résumé à la place des messages jusqu'à
+  // summary_until (inclus), qui restent affichés.
+  summary?: string | null
+  summary_until?: string | null
+}
+
+export interface CompactResult {
+  summary: string
+  summary_until: string
+  summarized: number
 }
 
 // --- Comparaisons enregistrées ---
@@ -405,6 +417,27 @@ export async function createConversation(
 export async function getConversation(id: string): Promise<ConversationDetail> {
   const response = await request(`/api/conversations/${id}`, {})
   return response.json()
+}
+
+/**
+ * Fait résumer les anciens messages par ce modèle ; le dernier échange reste tel quel.
+ * null : rien à compacter (un seul échange depuis le dernier résumé).
+ */
+export async function compactConversation(
+  id: string,
+  model: ModelInfo,
+): Promise<CompactResult | null> {
+  try {
+    const response = await request(`/api/conversations/${id}/compact`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: model.provider, model: model.id }),
+    })
+    return await response.json()
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) return null
+    throw error
+  }
 }
 
 export async function deleteConversation(id: string): Promise<void> {
@@ -783,6 +816,16 @@ function toChatEvent({ event, data }: SSEMessage): ChatEvent | null {
   }
 }
 
+/** Une erreur renvoyée par l'API, avec son code HTTP. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
 async function request(path: string, init: RequestInit): Promise<Response> {
   let response: Response
   try {
@@ -791,7 +834,7 @@ async function request(path: string, init: RequestInit): Promise<Response> {
     if (init.signal?.aborted) throw error
     throw new Error(`Cannot reach the Netherbrain API at ${API_URL}`)
   }
-  if (!response.ok) throw new Error(await errorMessage(response))
+  if (!response.ok) throw new ApiError(await errorMessage(response), response.status)
   return response
 }
 

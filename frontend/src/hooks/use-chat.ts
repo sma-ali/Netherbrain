@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from "react"
 import {
   approveTool,
   createConversation,
+  compactConversation,
   getConversation,
   streamChat,
   streamMessage,
@@ -79,6 +80,12 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [messages, setMessages] = useState<UIMessage[]>([])
   const [status, setStatus] = useState<ChatStatus>("idle")
+  // Conversation compactée : le résumé, et le dernier message qu'il remplace auprès du modèle.
+  const [summary, setSummary] = useState<{ text: string; until: string } | null>(null)
+  // Les réponses mesurées avant un compactage ne disent plus rien de la place prise : la jauge
+  // ne regarde que celles venues après ce rang.
+  const [measuredFrom, setMeasuredFrom] = useState(0)
+  const [compacting, setCompacting] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   // La dernière conversation demandée : ignore les réponses arrivées trop tard
   // si l'utilisateur a cliqué entre-temps sur une autre (« race condition »).
@@ -323,10 +330,17 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
       abortRef.current?.abort()
       select(id)
       setMessages([])
+      setSummary(null)
+      setMeasuredFrom(0)
       try {
         const conversation = await getConversation(id)
         if (requestedRef.current !== id) return null
         setMessages(conversation.messages.map(toUIMessage))
+        setSummary(
+          conversation.summary && conversation.summary_until
+            ? { text: conversation.summary, until: conversation.summary_until }
+            : null,
+        )
         return conversation
       } catch (error) {
         if (requestedRef.current !== id) return null
@@ -342,9 +356,37 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
     abortRef.current?.abort()
     select(null)
     setMessages([])
+    setSummary(null)
+    setMeasuredFrom(0)
   }, [select])
 
+  /**
+   * Compacte la conversation : le modèle résume les anciens messages, qui ne lui seront plus
+   * envoyés. false : rien à compacter. Lève une erreur si le résumé a échoué.
+   */
+  const compact = useCallback(
+    async (model: ModelInfo): Promise<boolean> => {
+      const id = conversationRef.current
+      if (id === null) return false
+      setCompacting(true)
+      try {
+        const result = await compactConversation(id, model)
+        if (result === null || requestedRef.current !== id) return false
+        setSummary({ text: result.summary, until: result.summary_until })
+        setMeasuredFrom(messages.length)
+        return true
+      } finally {
+        setCompacting(false)
+      }
+    },
+    [messages.length],
+  )
+
   return {
+    summary,
+    measuredFrom,
+    compacting,
+    compact,
     conversationId,
     messages,
     status,

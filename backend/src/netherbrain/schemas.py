@@ -41,6 +41,9 @@ class ModelInfo(BaseModel):
     tools: bool = False
     # Sait lire des images : sans ça, impossible de lui en envoyer.
     vision: bool = False
+    # La fenêtre de contexte vraiment utilisée, en tokens (pour Ollama, celle demandée à
+    # chaque appel) ; None si on ne la connaît pas.
+    context_window: int | None = None
 
 
 class ProviderStatus(BaseModel):
@@ -372,6 +375,24 @@ class StoredMessage(BaseModel):
 
 class ConversationDetail(ConversationSummary):
     messages: list[StoredMessage]
+    # La conversation compactée : le résumé envoyé au modèle à la place des messages jusqu'à
+    # `summary_until` (inclus), qui restent affichés.
+    summary: str | None = None
+    summary_until: uuid.UUID | None = None
+
+
+class CompactRequest(BaseModel):
+    """Le modèle qui écrit le résumé : en général, celui de la conversation."""
+
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+
+
+class CompactResult(BaseModel):
+    summary: str
+    summary_until: uuid.UUID
+    # Messages résumés par ce compactage (sans compter ceux d'un résumé précédent).
+    summarized: int
 
 
 class SendMessageRequest(BaseModel):

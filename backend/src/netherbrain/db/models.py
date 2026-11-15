@@ -69,6 +69,10 @@ class Conversation(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+    # Le résumé des anciens messages, quand la conversation a été compactée : le modèle reçoit
+    # ce résumé à leur place, et seulement les messages venus après `summary_until`.
+    summary: Mapped[str | None] = mapped_column(Text)
+    summary_until: Mapped[uuid.UUID | None]
 
     # lazy="raise" : accéder aux messages sans les avoir chargés explicitement lève une
     # erreur, au lieu de lancer une requête en douce (impossible en asynchrone, de toute façon).

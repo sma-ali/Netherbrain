@@ -79,7 +79,7 @@ npm run build                # build de production + vérification des types
 | Méthode | Chemin        | Description                                                  |
 |---------|---------------|--------------------------------------------------------------|
 | GET     | `/api/health` | Sonde de vivacité                                            |
-| GET     | `/api/models` | Modèles de tous les fournisseurs, et disponibilité de chacun |
+| GET     | `/api/models` | Modèles de tous les fournisseurs (outils, vision, fenêtre de contexte), et disponibilité de chacun |
 | POST    | `/api/chat`   | Streame une réponse sans rien enregistrer                    |
 | GET     | `/api/conversations` | Conversations, de la plus récemment active à la plus ancienne |
 | POST    | `/api/conversations` | Crée une conversation (`{project_id}` facultatif)      |
@@ -107,6 +107,7 @@ npm run build                # build de production + vérification des types
 | GET     | `/api/comparisons/{id}` | Une comparaison et les réponses de chaque modèle   |
 | DELETE  | `/api/comparisons/{id}` | Supprime une comparaison                           |
 | POST    | `/api/comparisons/{id}/results/{result_id}/run` | Streame et enregistre la réponse d'un modèle |
+| POST    | `/api/conversations/{id}/compact` | Résume les anciens messages par un modèle (`{provider, model}`) ; 409 s'il n'y a qu'un échange |
 | PUT     | `/api/conversations/{id}/messages/{message_id}/rating` | Votre avis sur une réponse (`{rating: 1 \| -1 \| null, reason}`) |
 | GET     | `/api/quality/models` | Avis, notes par tâche et fiabilité de l'agent, par modèle |
 | POST    | `/api/comparisons/{id}/judge` | Fait noter les réponses par un modèle juge (`{provider, model}`) |
