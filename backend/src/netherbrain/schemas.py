@@ -368,9 +368,23 @@ class StoredMessage(BaseModel):
     task: str | None = None
     rating: int | None = None
     rating_reason: str | None = None
+    # Fichiers écrits par l'agent dans cette réponse et pas encore annulés.
+    changes: int = 0
     # Les fichiers joints à ce message (messages de l'utilisateur).
     attachments: list[AttachmentInfo] = Field(default_factory=list)
     created_at: datetime
+
+
+class RevertConflict(BaseModel):
+    path: str
+    reason: str
+
+
+class RevertResult(BaseModel):
+    """Les fichiers remis comme avant, et ceux laissés tels quels (modifiés depuis…)."""
+
+    restored: list[str]
+    conflicts: list[RevertConflict]
 
 
 class ConversationDetail(ConversationSummary):

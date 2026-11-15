@@ -192,6 +192,8 @@ export interface StoredMessage {
   task?: string | null
   rating?: Rating | null
   rating_reason?: RatingReason | null
+  // Fichiers écrits par l'agent dans cette réponse et pas encore annulés.
+  changes?: number
   // Les fichiers joints à ce message (messages de l'utilisateur).
   attachments: AttachmentInfo[]
   created_at: string
@@ -201,6 +203,23 @@ export type Rating = 1 | -1
 export type RatingReason = "wrong" | "slow" | "off_topic" | "made_up" | "incomplete"
 
 /** Votre avis sur une réponse ; `rating` à null le retire. */
+export interface RevertResult {
+  restored: string[]
+  conflicts: { path: string; reason: string }[]
+}
+
+/** Remet les fichiers écrits par l'agent dans cette réponse, et dans les suivantes. */
+export async function revertChanges(
+  conversationId: string,
+  messageId: string,
+): Promise<RevertResult> {
+  const response = await request(
+    `/api/conversations/${conversationId}/messages/${messageId}/revert`,
+    { method: "POST" },
+  )
+  return response.json()
+}
+
 export async function rateMessage(
   conversationId: string,
   messageId: string,

@@ -10,7 +10,7 @@ from typing import Any
 from fastapi.responses import StreamingResponse
 
 from netherbrain.agent.approvals import ApprovalRegistry, Reply
-from netherbrain.agent.tools import ASK_USER, Toolbox, ToolResult
+from netherbrain.agent.tools import ASK_USER, FileChange, Toolbox, ToolResult
 from netherbrain.providers import LLMProvider, ProviderError
 from netherbrain.schemas import ChatMessage, TokenEvent, ToolCallEvent, UsageEvent
 
@@ -26,6 +26,8 @@ class StreamResult:
     finished: bool = False
     # Les appels d'outils de l'agent, dans l'ordre (liste vide hors mode agent).
     steps: list[dict[str, Any]] = field(default_factory=list)
+    # Les fichiers écrits par l'agent, avant et après : de quoi les annuler.
+    changes: list[FileChange] = field(default_factory=list)
 
 
 def sse(event: str, data: dict[str, Any]) -> str:
@@ -239,6 +241,8 @@ async def _run_call(
         else:
             outcome = await toolbox.run(call.name, arguments, granted)
             state = "error" if outcome.error else "done"
+            if outcome.change is not None:
+                result.changes.append(outcome.change)
 
     step = {
         "id": call.id,

@@ -47,10 +47,22 @@ class ToolError(Exception):
     """Un outil n'a pas pu faire ce qu'on lui demandait ; le message part au modèle."""
 
 
+@dataclass(frozen=True)
+class FileChange:
+    """Ce qu'une écriture a changé dans un fichier : de quoi la défaire plus tard."""
+
+    path: Path
+    # None : le fichier n'existait pas (le défaire, c'est le supprimer).
+    before: str | None
+    after: str
+
+
 @dataclass
 class ToolResult:
     output: str
     error: bool = False
+    # L'écriture faite par write_file ou edit_file, pour pouvoir l'annuler.
+    change: FileChange | None = None
 
 
 @dataclass(frozen=True)
@@ -441,8 +453,10 @@ class Toolbox:
         handler = getattr(self, f"_{name}", None) if name in self._available() else None
         if handler is None:
             return ToolResult(f"Unknown tool: {name}", error=True)
+        self._change: FileChange | None = None
         try:
-            return ToolResult(self._truncate(handler(**arguments)))
+            output = self._truncate(handler(**arguments))
+            return ToolResult(output, change=self._change)
         except (ToolError, WorkspaceError) as exc:
             return ToolResult(str(exc), error=True)
         except TypeError as exc:
@@ -503,7 +517,10 @@ class Toolbox:
             raise ToolError(f"{path} is a folder")
         file.parent.mkdir(parents=True, exist_ok=True)
         existed = file.exists()
+        before = self._previous(file) if existed else None
         file.write_text(content, encoding="utf-8")
+        if not existed or before is not None:
+            self._change = FileChange(file, before, content)
         return f"{'Updated' if existed else 'Created'} {path} ({len(content.splitlines())} lines)"
 
     def _edit_file(self, path: str, old_string: str, new_string: str) -> str:
@@ -514,7 +531,9 @@ class Toolbox:
             raise ToolError(f"old_string was not found in {path}")
         if found > 1:
             raise ToolError(f"old_string appears {found} times in {path}: make it unique")
-        file.write_text(text.replace(old_string, new_string), encoding="utf-8")
+        edited = text.replace(old_string, new_string)
+        file.write_text(edited, encoding="utf-8")
+        self._change = FileChange(file, text, edited)
         return f"Edited {path}"
 
     def _git_status(self) -> str:
@@ -659,6 +678,13 @@ class Toolbox:
         if not folder.is_dir():
             raise ToolError(f"Folder not found: {path}")
         return folder
+
+    def _previous(self, file: Path) -> str | None:
+        """Le contenu d'avant une écriture ; None s'il n'est pas du texte (pas d'annulation)."""
+        try:
+            return file.read_text(encoding="utf-8")
+        except UnicodeDecodeError, OSError:
+            return None
 
     def _text(self, file: Path) -> str:
         try:

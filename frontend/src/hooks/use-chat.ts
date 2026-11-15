@@ -4,6 +4,8 @@ import {
   approveTool,
   createConversation,
   compactConversation,
+  revertChanges,
+  type RevertResult,
   getConversation,
   streamChat,
   streamMessage,
@@ -44,6 +46,8 @@ export interface UIMessage {
   ratingReason?: RatingReason | null
   // L'heure de la demande (réponse en cours) : la ligne d'activité en tire le temps écoulé.
   startedAt?: number
+  // Écritures de l'agent encore annulables ; absent pendant la session : déduit des étapes.
+  changes?: number
 }
 
 export type ChatStatus = "idle" | "streaming"
@@ -298,6 +302,25 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
     }
   }, [])
 
+  /**
+   * Annule les écritures de l'agent dans cette réponse et dans les suivantes. Les réponses
+   * concernées n'ont plus rien à annuler, même si un fichier a été laissé (modifié depuis).
+   */
+  const revert = useCallback(
+    async (localId: string): Promise<RevertResult | null> => {
+      const id = conversationRef.current
+      const index = messages.findIndex((message) => message.id === localId)
+      const target = messages[index]
+      if (id === null || !target?.serverId) return null
+      const result = await revertChanges(id, target.serverId)
+      setMessages((prev) =>
+        prev.map((message, position) => (position >= index ? { ...message, changes: 0 } : message)),
+      )
+      return result
+    },
+    [messages],
+  )
+
   /** Votre avis sur une réponse, affiché tout de suite puis enregistré. */
   const rate = useCallback(
     async (localId: string, rating: Rating | null, reason: RatingReason | null = null) => {
@@ -383,6 +406,7 @@ export function useChat({ persist, onSaved }: UseChatOptions) {
   )
 
   return {
+    revert,
     summary,
     measuredFrom,
     compacting,
@@ -419,5 +443,6 @@ function toUIMessage(message: StoredMessage): UIMessage {
     serverId: message.id,
     rating: message.rating ?? null,
     ratingReason: message.rating_reason ?? null,
+    changes: message.changes ?? 0,
   }
 }

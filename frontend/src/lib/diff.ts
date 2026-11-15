@@ -36,6 +36,13 @@ export function parseDiff(lines: string[]): DiffRow[] {
   return rows
 }
 
+/** Les écritures réussies d'une réponse (write_file, edit_file) : ce qu'on peut annuler. */
+export function writes(steps: AgentStep[] = []): number {
+  return steps.filter(
+    (step) => step.status === "done" && (step.name === "write_file" || step.name === "edit_file"),
+  ).length
+}
+
 /** Les fichiers modifiés par une étape de l'agent, quel que soit le format enregistré. */
 export function stepDiffs(step: AgentStep): FileDiff[] {
   return step.diffs ?? (step.diff ? [step.diff] : [])

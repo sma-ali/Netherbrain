@@ -93,6 +93,13 @@ alors sans demander, et l'en-tête de la conversation affiche le nombre de dossi
 personnel entier, un dossier de secrets (`~/.ssh`…) ou un sous-dossier du projet ne peuvent
 pas être liés. Délier un dossier ne le touche jamais.
 
+**Annuler** : sous une réponse qui a écrit des fichiers, « Undo changes » remet chacun comme
+il était avant cette réponse, et défait aussi les réponses suivantes, de la plus récente à la
+plus ancienne (le retour en arrière des checkpoints de Claude Code). Le contenu d'avant et
+d'après de chaque `write_file` et `edit_file` est gardé pour cela (jusqu'à 2 millions de
+caractères par écriture). Un fichier modifié depuis, par vous ou une commande, n'est jamais
+écrasé : il est signalé et laissé tel quel. Les commandes lancées par l'agent ne se défont pas.
+
 Avant d'autoriser une écriture, on voit **exactement ce qui va changer** : un diff façon
 `git diff`, lignes retirées en rouge, ajoutées en vert, numérotées, avec 3 lignes de contexte.
 Il est calculé sans rien écrire (`difflib`), puis gardé dans l'historique : on peut revoir

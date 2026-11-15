@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { FileDiff } from "./api"
-import { parseDiff, stepDiffs, totalChanges } from "./diff"
+import { parseDiff, stepDiffs, totalChanges, writes } from "./diff"
 
 describe("parseDiff", () => {
   it("numbers each line on the side where it exists", () => {
@@ -48,5 +48,27 @@ describe("step diffs", () => {
 
   it("adds up the lines of every file", () => {
     expect(totalChanges([diff("a", 3, 1), diff("b", 2, 0)])).toEqual({ added: 5, removed: 1 })
+  })
+})
+
+describe("writes", () => {
+  const step = (name: string, status: "done" | "error" | "denied") => ({
+    id: name + status,
+    name,
+    summary: name,
+    status,
+    output: "",
+  })
+
+  it("ne compte que les écritures réussies", () => {
+    const steps = [
+      step("edit_file", "done"),
+      step("write_file", "done"),
+      step("write_file", "denied"),
+      step("read_file", "done"),
+      step("edit_file", "error"),
+    ]
+    expect(writes(steps)).toBe(2)
+    expect(writes()).toBe(0)
   })
 })

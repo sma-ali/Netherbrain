@@ -9,6 +9,7 @@ import {
   GitBranch,
   RotateCw,
   SquarePen,
+  Undo2,
   Upload,
   Wrench,
 } from "lucide-react"
@@ -31,7 +32,7 @@ import { formatTokens } from "@/components/message"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { useAttachments } from "@/hooks/use-attachments"
-import { useChat } from "@/hooks/use-chat"
+import { useChat, type UIMessage } from "@/hooks/use-chat"
 import { useModelCheck } from "@/hooks/use-model-check"
 import { useModelMemory } from "@/hooks/use-model-memory"
 import { useStickToBottom } from "@/hooks/use-stick-to-bottom"
@@ -46,6 +47,7 @@ import {
   type ConversationSummary,
   type Project,
   type ProviderStatus,
+  type RevertResult,
 } from "@/lib/api"
 import {
   filesFromDrop,
@@ -55,6 +57,7 @@ import {
   type PickedFile,
 } from "@/lib/attachments"
 import { AUTO_COMPACT_RATIO, contextUsage, type ContextUsage } from "@/lib/context"
+import { writes } from "@/lib/diff"
 import { defaultModel, rememberPick } from "@/lib/models"
 import { chatPath, conversationIdFromPath } from "@/lib/routes"
 import { cn } from "@/lib/utils"
@@ -75,6 +78,7 @@ export function Chat() {
     approve,
     rate,
     ensureConversation,
+    revert,
     summary,
     measuredFrom,
     compacting,
@@ -331,6 +335,19 @@ export function Chat() {
     }
   }
 
+  // Annuler les écritures de l'agent : celles de cette réponse et des suivantes, après accord.
+  const [reverted, setReverted] = useState<RevertResult | { error: string } | null>(null)
+  const handleRevert = async (index: number) => {
+    const later = messages.slice(index + 1).some((message) => pendingWrites(message) > 0)
+    const question = `Put back the files this answer${later ? " and the later ones" : ""} changed, as they were before? Files you changed since are left alone. Commands the agent ran are not undone.`
+    if (!window.confirm(question)) return
+    try {
+      setReverted(await revert(messages[index].id))
+    } catch (error) {
+      setReverted({ error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
   const notices = (
     <>
       {guard.check && suggested && (
@@ -374,6 +391,23 @@ export function Chat() {
         <ComposerNotice>
           Attached files are read-only copies. To let the agent change a file, put it in the
           project&apos;s folder.
+        </ComposerNotice>
+      )}
+      {reverted && (
+        <ComposerNotice
+          tone={"error" in reverted || reverted.conflicts.length > 0 ? "warning" : "info"}
+          onDismiss={() => setReverted(null)}
+        >
+          {"error" in reverted ? (
+            <>Could not undo the changes: {reverted.error}</>
+          ) : (
+            <>
+              {reverted.restored.length > 0 &&
+                `Put back ${reverted.restored.length} ${reverted.restored.length === 1 ? "file" : "files"} as before: ${[...new Set(reverted.restored)].join(", ")}. `}
+              {reverted.conflicts.length > 0 &&
+                `Left alone: ${reverted.conflicts.map((c) => `${c.path} (${c.reason})`).join(", ")}.`}
+            </>
+          )}
         </ComposerNotice>
       )}
       {compacting && (
@@ -527,15 +561,22 @@ export function Chat() {
                       onRate={rate}
                       onAddToBench={(prompt) => setBenchDraft({ prompt })}
                       actions={
-                        index === messages.length - 1 &&
-                        message.role === "assistant" &&
-                        model &&
-                        lastQuestion && (
-                          <RetryButton
-                            current={message.model?.id}
-                            next={model.id}
-                            onClick={handleRegenerate}
-                          />
+                        message.role === "assistant" && (
+                          <>
+                            {pendingWrites(message) > 0 && message.serverId && (
+                              <UndoButton
+                                count={pendingWrites(message)}
+                                onClick={() => void handleRevert(index)}
+                              />
+                            )}
+                            {index === messages.length - 1 && model && lastQuestion && (
+                              <RetryButton
+                                current={message.model?.id}
+                                next={model.id}
+                                onClick={handleRegenerate}
+                              />
+                            )}
+                          </>
                         )
                       }
                     />
@@ -706,6 +747,26 @@ function CompactedDivider({ summary }: { summary: string }) {
         </div>
       </CollapsibleContent>
     </Collapsible>
+  )
+}
+
+/** Les écritures de l'agent encore annulables dans cette réponse. */
+function pendingWrites(message: UIMessage): number {
+  return message.changes ?? writes(message.steps)
+}
+
+/** Remettre les fichiers comme avant cette réponse : le point de restauration de Claude Code. */
+function UndoButton({ count, onClick }: { count: number; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`Undo the ${count} file ${count === 1 ? "change" : "changes"} of this answer`}
+      className="flex items-center gap-1 rounded px-1 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+    >
+      <Undo2 className="size-3.5" />
+      <span>Undo changes</span>
+    </button>
   )
 }
 

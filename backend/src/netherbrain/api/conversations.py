@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from netherbrain.advisor.needs import needs_from_keywords
 from netherbrain.agent.approvals import Reply
+from netherbrain.agent.checkpoints import MAX_CHECKPOINT_CHARS, restore
 from netherbrain.agent.tools import Toolbox
 from netherbrain.api.deps import (
     ApprovalsDep,
@@ -35,7 +36,7 @@ from netherbrain.api.streaming import (
     stream_answer,
 )
 from netherbrain.compaction import CompactError, summarize
-from netherbrain.db.models import Conversation, Message
+from netherbrain.db.models import Conversation, FileCheckpoint, Message
 from netherbrain.db.repository import (
     ConversationRepository,
     DocumentRepository,
@@ -56,6 +57,8 @@ from netherbrain.schemas import (
     ConversationSummary,
     CreateConversationRequest,
     RateMessageRequest,
+    RevertConflict,
+    RevertResult,
     SendMessageRequest,
     Source,
     StoredMessage,
@@ -125,8 +128,14 @@ async def create_conversation(
 
 @router.get("/{conversation_id}")
 async def get_conversation(conversation_id: uuid.UUID, session: DbSession) -> ConversationDetail:
-    conversation = await get_or_404(ConversationRepository(session), conversation_id)
-    return ConversationDetail.model_validate(conversation)
+    repository = ConversationRepository(session)
+    conversation = await get_or_404(repository, conversation_id)
+    detail = ConversationDetail.model_validate(conversation)
+    # Ce que l'agent a écrit et qu'on peut encore annuler, réponse par réponse.
+    changes = await repository.pending_changes(conversation_id)
+    for message in detail.messages:
+        message.changes = changes.get(message.id, 0)
+    return detail
 
 
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -318,6 +327,39 @@ async def send_message(
     return sse_response(event_stream())
 
 
+@router.post("/{conversation_id}/messages/{message_id}/revert")
+async def revert_changes(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    session: DbSession,
+    reach: ReachDep,
+    workspace: WorkspaceDep,
+) -> RevertResult:
+    """Remet les fichiers écrits par l'agent dans cette réponse, et dans les suivantes, comme
+    ils étaient avant. Un fichier modifié depuis n'est pas touché : il est signalé."""
+    repository = ConversationRepository(session)
+    conversation = await get_or_404(repository, conversation_id)
+    checkpoints = await repository.checkpoints_since(conversation_id, message_id)
+    if not checkpoints:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Nothing to undo")
+    restored = await anyio.to_thread.run_sync(restore, checkpoints, reach.root)
+    for checkpoint in restored.done:
+        checkpoint.reverted = True
+    await session.commit()
+
+    project = await project_of(session, conversation, reach, workspace)
+    folder = project[1] if project else None
+
+    def shown(path: str) -> str:
+        file = Path(path)
+        return str(file.relative_to(folder)) if folder and file.is_relative_to(folder) else path
+
+    return RevertResult(
+        restored=[shown(c.path) for c in restored.done],
+        conflicts=[RevertConflict(path=shown(c.path), reason=r) for c, r in restored.conflicts],
+    )
+
+
 SUMMARY_INTRO = (
     "The beginning of this conversation was compacted to fit your context window. "
     "Summary of the earlier messages, which you no longer see:\n"
@@ -410,6 +452,19 @@ async def save_answer(
                 sources=[s.model_dump(mode="json") for s in sources] or None,
                 steps=result.steps or None,
             )
+            if answer_id is not None:
+                for change in result.changes:
+                    if len(change.before or "") + len(change.after) > MAX_CHECKPOINT_CHARS:
+                        continue
+                    session.add(
+                        FileCheckpoint(
+                            conversation_id=conversation_id,
+                            message_id=answer_id,
+                            path=str(change.path),
+                            before=change.before,
+                            after=change.after,
+                        )
+                    )
             await session.commit()
     except SQLAlchemyError, OSError:
         # La réponse est déjà partie : impossible de prévenir le client, on journalise.
