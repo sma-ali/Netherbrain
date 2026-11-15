@@ -167,6 +167,8 @@ affiche le dossier, la branche Git en cours et le fichier de consignes du projet
 Dans une conversation de projet, le modèle reçoit en message système le nom du projet, le
 contenu de la racine de son dossier et ses consignes : le fichier `AGENTS.md` (format ouvert,
 partagé par plusieurs outils de code) ou, à défaut, `CLAUDE.md`.
+Hors projet, il apprend seulement qu'il ne voit aucun fichier et qu'il faut ouvrir un projet en
+mode Agent pour en lire ou en modifier : sans cela, il inventait une architecture.
 
 Un projet peut être **n'importe quel dossier de votre dossier personnel**
 (`NETHERBRAIN_ACCESS_ROOT`, `~` par défaut), comme dans Claude Code : rien à copier ni à

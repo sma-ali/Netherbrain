@@ -19,6 +19,17 @@ WITHOUT_TOOLS = (
     "you changed a file."
 )
 
+# Hors projet, le modèle ne sait rien de Netherbrain : sans cette phrase, il invente des
+# fichiers, une architecture, ou prétend ne pas pouvoir faire ce que le mode Agent fait.
+OUTSIDE_PROJECT = (
+    "This conversation is not in a project: you cannot open or change any file on the user's "
+    "computer here. If the user wants you to read or change code, tell them to open a project "
+    '("Add a project" in the sidebar, then pick the folder) and to keep Agent mode on, with a '
+    "model that can use tools: you then get tools to read, search and change its files, with "
+    "their permission. Never invent the content or the structure of a project you have not "
+    "seen, and never pretend you changed a file."
+)
+
 
 def list_root(folder: Path) -> str:
     """Le contenu de la racine du projet, un élément par ligne (les dossiers finissent par /)."""

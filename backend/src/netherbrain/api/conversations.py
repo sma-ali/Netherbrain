@@ -39,7 +39,7 @@ from netherbrain.db.repository import (
     ProjectRepository,
     make_title,
 )
-from netherbrain.projects.prompt import build_project_context
+from netherbrain.projects.prompt import OUTSIDE_PROJECT, build_project_context
 from netherbrain.projects.workspace import Workspace, locate_project
 from netherbrain.rag.context import attachment_context
 from netherbrain.rag.images import add_images, can_read_images
@@ -195,6 +195,8 @@ async def send_message(
     if project is not None:
         name, folder, linked = project
         system.append(build_project_context(name, folder, agent=request.agent, linked=linked))
+    else:
+        system.append(OUTSIDE_PROJECT)
     # Tous les fichiers joints à la conversation, pas seulement ceux de ce message :
     # en entier s'ils sont courts, sinon les passages les plus proches de la question.
     attachments = await attachment_context(
